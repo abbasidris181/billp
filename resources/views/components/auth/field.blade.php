@@ -1,19 +1,22 @@
-@props(['name', 'label', 'type' => 'text', 'autocomplete', 'value' => null])
+@props(['name', 'label', 'type' => 'text', 'autocomplete', 'value' => null, 'usePlaceholder' => false])
 
 <div @class(['auth-field', 'auth-field-error' => $errors->has($name)])>
     <div class="auth-input-wrap">
         <input
-            {{ $attributes->class(['auth-input', 'auth-input-password' => $type === 'password']) }}
+            {{ $attributes->class(['auth-input', 'auth-input-password' => $type === 'password', 'auth-input-placeholder' => $usePlaceholder]) }}
             id="{{ $name }}"
             name="{{ $name }}"
             type="{{ $type }}"
             autocomplete="{{ $autocomplete }}"
-            placeholder=" "
+            placeholder="{{ $usePlaceholder ? $label : ' ' }}"
+            @if ($usePlaceholder) aria-label="{{ $label }}" @endif
             @if ($type !== 'password') value="{{ old($name, $value) }}" @endif
             @error($name) aria-invalid="true" aria-describedby="{{ $name }}-error" @enderror
             required
         >
-        <label for="{{ $name }}">{{ $label }}</label>
+        @unless ($usePlaceholder)
+            <label for="{{ $name }}">{{ $label }}</label>
+        @endunless
         @if ($type === 'password')
             <button class="auth-password-toggle" type="button" data-password-toggle aria-label="Show password" aria-controls="{{ $name }}" hidden>
                 <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">

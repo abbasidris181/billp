@@ -12,8 +12,8 @@
         @csrf
         <h2 id="form-heading" class="auth-form-heading">Log in with email or phone</h2>
         <div class="auth-fields">
-            <x-auth.field name="identifier" label="Email address or phone number" autocomplete="username" maxlength="255" />
-            <x-auth.field name="password" label="Password" type="password" autocomplete="current-password" />
+            <x-auth.field use-placeholder name="identifier" label="Email address or phone number" autocomplete="username" maxlength="255" />
+            <x-auth.field use-placeholder name="password" label="Password" type="password" autocomplete="current-password" />
         </div>
         <button class="auth-submit" type="submit">Log In</button>
     </form>

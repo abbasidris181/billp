@@ -20,7 +20,7 @@ class AuthTest extends TestCase
     {
         Notification::fake();
         $this->get(route('account'))->assertRedirect(route('login'));
-        $this->get(route('register'))->assertOk()->assertSee('First name');
+        $this->get(route('register'))->assertOk()->assertSee('placeholder="First name"', false);
 
         $this->post(route('register.store'), [
             'first_name' => 'Amina',
@@ -141,7 +141,7 @@ class AuthTest extends TestCase
     {
         Notification::fake();
         $user = User::factory()->create();
-        $this->get(route('login'))->assertOk()->assertSee('Forgot password?');
+        $this->get(route('login'))->assertOk()->assertSee('Forgot password?')->assertSee('placeholder="Email address or phone number"', false);
         $this->post(route('password.email'), ['email' => strtoupper($user->email)])->assertRedirect(route('password.request'));
 
         $notification = Notification::sent($user, ResetPassword::class)->sole();

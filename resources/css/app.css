@@ -113,6 +113,11 @@
 }
 
 .auth-input:not(:placeholder-shown) + label,
+.auth-input-placeholder { padding: 0 var(--auth-input-right) 0 14px; }
+.auth-input-placeholder:focus { padding: 0 calc(var(--auth-input-right) - 1px) 0 13px; }
+.auth-input-placeholder::placeholder { color: var(--site-secondary); opacity: 1; }
+.auth-field-error .auth-input-placeholder::placeholder { color: #F44336; }
+
 .auth-input:focus + label {
     top: 11.5px;
     transform: none;
