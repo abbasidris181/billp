@@ -110,6 +110,25 @@ class UserManagementTest extends TestCase
         $this->assertDatabaseMissing('user_service_prices', ['user_id' => $customer->id, 'service_price_id' => $price->id]);
     }
 
+    public function test_super_admin_can_adjust_balances_by_email_from_the_dashboard(): void
+    {
+        $super = $this->superAdmin();
+        $user = User::factory()->create();
+        $admin = User::factory()->create(['is_admin' => true, 'role' => 'admin']);
+        $payload = ['email' => strtoupper($user->email), 'transaction_type' => 'credit', 'amount' => '50.25', 'reason' => 'Wallet funding'];
+
+        $this->actingAs($admin)->get(route('admin.index'))->assertOk()->assertDontSee('Credit or debit a user');
+        $this->post(route('admin.balance'), $payload)->assertForbidden();
+        $this->actingAs($super)->get(route('admin.index'))->assertOk()->assertSee('Credit or debit a user');
+        $this->from(route('admin.index'))->post(route('admin.balance'), $payload)
+            ->assertRedirect(route('admin.index'))->assertSessionHas('notice', 'Balance adjusted for '.$user->email.'.');
+        $this->post(route('admin.balance'), [...$payload, 'transaction_type' => 'debit', 'amount' => '20.10', 'reason' => 'Correction'])->assertRedirect();
+        $this->post(route('admin.balance'), [...$payload, 'transaction_type' => 'debit', 'amount' => '30.16'])->assertSessionHasErrors('amount');
+        $this->post(route('admin.balance'), [...$payload, 'email' => 'missing@example.test'])->assertSessionHasErrors('email');
+        $this->assertDatabaseHas('billing_entries', ['user_id' => $user->id, 'actor_id' => $super->id, 'amount_minor' => -2010, 'description' => 'Correction']);
+        $this->assertDatabaseCount('billing_entries', 2);
+    }
+
     private function superAdmin(): User
     {
         return User::factory()->create(['is_admin' => true, 'role' => 'super_admin']);

@@ -80,6 +80,9 @@ Route::middleware(['auth', EnsureAccountIsActive::class, RequireSignupEmailVerif
         Route::get('/content/{category}', [DashboardAdminController::class, 'content'])->whereIn('category', ['services', 'docs', 'policies'])->name('content');
         Route::post('/content/{category}', [DashboardAdminController::class, 'saveContent'])->whereIn('category', ['services', 'docs', 'policies'])->name('publish');
     });
+    Route::post('/admin/balance', [UserManagementController::class, 'adjustBalanceByEmail'])
+        ->middleware('can:manage-users')->name('admin.balance');
+
     Route::middleware('can:manage-users')->prefix('admin/users')->name('admin.users.')->group(function () {
         Route::get('/', [UserManagementController::class, 'index'])->name('index');
         Route::get('/create', [UserManagementController::class, 'create'])->name('create');

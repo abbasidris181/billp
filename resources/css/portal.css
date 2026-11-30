@@ -181,10 +181,11 @@
 .portal-btn svg, .portal-link svg { width: 16px; height: 16px; flex-shrink: 0; }
 .portal-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; }
 
-.portal-table-wrap { position: relative; overflow-x: auto; }
-.portal-table { width: 100%; border-collapse: collapse; text-align: left; }
-.portal-table th { white-space: nowrap; background: var(--site-section); color: var(--portal-muted); font-size: 12px; font-weight: 700; }
-.portal-table th, .portal-table td { padding: 10px 18px; border-bottom: 1px solid var(--portal-border); overflow-wrap: anywhere; }
+.portal-table-wrap { position: relative; max-width: 100%; overflow-x: auto; }
+.portal-table { width: max-content; min-width: 100%; border-collapse: collapse; text-align: left; font-size: 13px; line-height: 1.4; }
+.portal-table th { background: var(--site-section); color: var(--portal-muted); font-size: 12px; font-weight: 700; }
+.portal-table th, .portal-table td { padding: 8px 12px; border-bottom: 1px solid var(--portal-border); white-space: nowrap; }
+.portal-table td form { white-space: normal; }
 .portal-table tr:last-child td { border-bottom: 0; }
 .portal-align-right { text-align: right; }
 .portal-pagination { border-top: 1px solid var(--portal-border); padding: 12px 18px; }

@@ -105,15 +105,7 @@
         </section>
         <section class="portal-panel">
             <header class="portal-panel-head"><h2>Adjust balance</h2><span>Current balance <x-portal.amount :minor="$balance" /></span></header>
-            <form class="portal-panel-body portal-form" method="POST" action="{{ route('admin.users.balance', $user) }}">
-                @csrf
-                <div class="portal-form-grid">
-                    <label>Transaction type<select name="transaction_type"><option value="credit" @selected(old('transaction_type') === 'credit')>Credit</option><option value="debit" @selected(old('transaction_type') === 'debit')>Debit</option></select></label>
-                    <label>Amount (₦)<input name="amount" inputmode="decimal" pattern="[0-9]{1,8}(\.[0-9]{1,2})?" value="{{ old('amount') }}" required></label>
-                    <label>Reason<input name="reason" value="{{ old('reason') }}" maxlength="255" required></label>
-                </div>
-                <div><button class="portal-btn portal-btn-primary">Apply adjustment</button></div>
-            </form>
+            <x-portal.balance-form :action="route('admin.users.balance', $user)" />
         </section>
         <section class="portal-panel">
             <header class="portal-panel-head"><h2>Balance history</h2></header>

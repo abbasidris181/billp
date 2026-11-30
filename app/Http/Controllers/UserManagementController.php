@@ -210,6 +210,18 @@ class UserManagementController extends Controller
         return back()->with('notice', 'Account status updated.');
     }
 
+    public function adjustBalanceByEmail(Request $request): RedirectResponse
+    {
+        $data = $request->validate(['email' => ['required', 'email', 'max:255']]);
+        $user = User::where('email', strtolower($data['email']))->first();
+
+        if ($user === null) {
+            throw ValidationException::withMessages(['email' => 'No user was found with that email address.']);
+        }
+
+        return $this->adjustBalance($request, $user);
+    }
+
     public function adjustBalance(Request $request, User $user): RedirectResponse
     {
         $data = $request->validate([
@@ -242,7 +254,7 @@ class UserManagementController extends Controller
             ]);
         }, 3);
 
-        return back()->with('notice', 'Balance adjusted.');
+        return back()->with('notice', 'Balance adjusted for '.$user->email.'.');
     }
 
     private function accountData(Request $request, ?User $user = null): array

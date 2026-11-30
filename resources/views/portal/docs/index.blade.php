@@ -14,10 +14,10 @@
                         <td>{{ $name }}</td>
                         <td>
                             @if ($version === 'v1' && $service === 'ipeclearing')
-                                <x-portal.endpoint route="api.clearance.submit" /><br>
+                                <x-portal.endpoint route="api.clearance.submit" /> ·
                                 <x-portal.endpoint route="api.clearance.status" />
                             @elseif ($version === 'v1' && $service === 'personalization')
-                                <x-portal.endpoint route="api.personalization.submit" /><br>
+                                <x-portal.endpoint route="api.personalization.submit" /> ·
                                 <x-portal.endpoint route="api.personalization.check" />
                             @elseif (in_array($version, ['v1', 'v2'], true))
                                 <x-portal.endpoint :route="'api.'.$version.'.'.$service" />

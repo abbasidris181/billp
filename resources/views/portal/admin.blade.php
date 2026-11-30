@@ -23,6 +23,12 @@
             <div class="portal-metrics">
                 @foreach ($counts as $label => $value)<article class="portal-metric"><span class="portal-metric-icon"><x-portal.icon name="dashboard" /></span><p>{{ $label }}</p><strong>{{ number_format($value) }}</strong></article>@endforeach
             </div>
+            @can('manage-users')
+                <section class="portal-panel">
+                    <header class="portal-panel-head"><h2>Credit or debit a user</h2></header>
+                    <x-portal.balance-form :action="route('admin.balance')" :by-email="true" />
+                </section>
+            @endcan
             @break
         @case('requests')
             <section class="portal-panel">
