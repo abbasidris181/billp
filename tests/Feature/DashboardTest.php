@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Http\Clients\VerificationBilling;
+use App\Http\Clients\VerificationProvider;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
@@ -82,6 +83,56 @@ class DashboardTest extends TestCase
         $this->travel(6)->minutes();
         $this->assertFalse($billing->settle($expired, 400, 'Expired charge'));
         $this->assertSame(600, VerificationBilling::availableBalance($user->id));
+    }
+
+    public function test_admin_request_history_shows_recorded_charges_and_wallet_balances(): void
+    {
+        [$customer, $other, $admin] = User::factory()->count(3)->create();
+        $admin->forceFill(['is_admin' => true, 'role' => 'admin'])->save();
+        $request = [
+            'user_id' => $customer->id,
+            'service' => 'nin',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ];
+
+        DB::table('verification_requests')->insert([
+            [...$request, 'reference' => 'standard-charge', 'version' => 'v2', 'status' => 'successful'],
+            [...$request, 'reference' => 'legacy-error-charge', 'version' => 'v1', 'status' => 'failed'],
+            [...$request, 'reference' => 'uncharged-request', 'version' => 'v2', 'status' => 'failed'],
+        ]);
+        DB::table('service_prices')->insert(['service' => 'nin', 'version' => 'v2', 'price_minor' => 9999, 'available' => true]);
+
+        $entry = ['user_id' => $customer->id, 'actor_id' => null, 'created_at' => now()];
+        DB::table('billing_entries')->insert([
+            [...$entry, 'description' => 'Credit', 'amount_minor' => 3000],
+            [...$entry, 'description' => 'Unrelated debit', 'amount_minor' => -400],
+            [...$entry, 'description' => VerificationBilling::chargeDescription('nin', 'v2', 'standard-charge'), 'amount_minor' => -700],
+            [...$entry, 'description' => VerificationProvider::errorChargeDescription('nin', 'legacy-error-charge'), 'amount_minor' => -200],
+            [...$entry, 'description' => 'Later credit', 'amount_minor' => 1200],
+            [...$entry, 'actor_id' => $admin->id, 'description' => VerificationBilling::chargeDescription('nin', 'v2', 'uncharged-request'), 'amount_minor' => -50],
+            [...$entry, 'user_id' => $other->id, 'description' => VerificationBilling::chargeDescription('nin', 'v2', 'uncharged-request'), 'amount_minor' => -100],
+        ]);
+
+        $this->actingAs($admin)->get(route('admin.records', 'requests'))->assertOk()
+            ->assertSee(['Amount charged', 'Balance before', 'Balance after', '₦7.00', '₦26.00', '₦19.00', '₦2.00', '₦17.00'])
+            ->assertDontSee('₦99.99')
+            ->assertViewHas('records', function ($records): bool {
+                $byReference = $records->getCollection()->keyBy('reference');
+                $standard = $byReference->get('standard-charge');
+                $legacy = $byReference->get('legacy-error-charge');
+                $uncharged = $byReference->get('uncharged-request');
+
+                return (int) $standard->charged_minor === 700
+                    && (int) $standard->balance_before === 2600
+                    && (int) $standard->balance_after === 1900
+                    && (int) $legacy->charged_minor === 200
+                    && (int) $legacy->balance_before === 1900
+                    && (int) $legacy->balance_after === 1700
+                    && $uncharged->charged_minor === null
+                    && $uncharged->balance_before === null
+                    && $uncharged->balance_after === null;
+            });
     }
 
     public function test_api_keys_can_be_replaced_and_are_encrypted_at_rest(): void

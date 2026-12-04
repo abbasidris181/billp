@@ -33,7 +33,7 @@
         @case('requests')
             <section class="portal-panel">
                 <header class="portal-panel-head"><h2>Verification requests</h2></header>
-                <x-portal.request-table :records="$records" :admin="true" />
+                <x-portal.request-table :records="$records" :admin="true" :show-charge="true" />
                 @if($records->hasPages())<div class="portal-pagination">{{ $records->links('pagination::simple-tailwind') }}</div>@endif
             </section>
             @break
