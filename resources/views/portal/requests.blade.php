@@ -16,7 +16,7 @@
     </form>
     <section class="portal-panel">
         <header class="portal-panel-head"><h2>Verification history</h2><span>{{ $requests->total() }} {{ Str::plural('request', $requests->total()) }}</span></header>
-        <x-portal.request-table :records="$requests" />
+        <x-portal.request-table :records="$requests" :show-charge="true" :show-balances="true" />
         @if($requests->hasPages())<div class="portal-pagination">{{ $requests->links('pagination::simple-tailwind') }}</div>@endif
     </section>
 @endsection

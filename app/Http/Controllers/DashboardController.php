@@ -51,8 +51,14 @@ class DashboardController extends Controller
     {
         $filters = $request->validated();
 
+        $requests = $this->filteredRequests($request, $filters)->paginate(15)->appends($filters);
+
+        if ($requests->isNotEmpty()) {
+            VerificationBilling::attachRequestCharges($requests->getCollection());
+        }
+
         return view('portal.requests', [
-            'requests' => $this->filteredRequests($request, $filters)->paginate(15)->appends($filters),
+            'requests' => $requests,
             'services' => DB::table('verification_requests')->where('user_id', $request->user()->id)->distinct()->orderBy('service')->pluck('service'),
             'filters' => $filters,
         ]);

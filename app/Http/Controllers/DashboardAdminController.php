@@ -3,11 +3,9 @@
 namespace App\Http\Controllers;
 
 use App\Http\Clients\VerificationBilling;
-use App\Http\Clients\VerificationProvider;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Pagination\LengthAwarePaginator;
-use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
@@ -40,41 +38,10 @@ class DashboardAdminController extends Controller
         $page = $records->paginate(15);
 
         if ($section === 'requests' && $page->isNotEmpty()) {
-            $this->attachRequestCharges($page->getCollection());
+            VerificationBilling::attachRequestCharges($page->getCollection());
         }
 
         return view('portal.admin', ['section' => $section, 'records' => $page]);
-    }
-
-    /** @param Collection<int, object> $requests */
-    private function attachRequestCharges(Collection $requests): void
-    {
-        $descriptions = $requests->mapWithKeys(fn ($request): array => [
-            $request->id => [
-                VerificationBilling::chargeDescription($request->service, $request->version, $request->reference),
-                VerificationProvider::errorChargeDescription($request->service, $request->reference),
-            ],
-        ]);
-
-        $history = DB::table('billing_entries')->whereIn('user_id', $requests->pluck('user_id')->unique())
-            ->select('id', 'user_id', 'description', 'amount_minor', 'actor_id')
-            ->selectRaw('SUM(amount_minor) OVER (PARTITION BY user_id ORDER BY id ROWS UNBOUNDED PRECEDING) AS balance_after');
-
-        $charges = DB::query()->fromSub($history, 'ledger')
-            ->whereIn('description', $descriptions->flatten()->unique())
-            ->where('amount_minor', '<', 0)->whereNull('actor_id')->orderBy('id')->get()
-            ->groupBy('user_id')->map(fn (Collection $entries): Collection => $entries->keyBy('description'));
-
-        foreach ($requests as $request) {
-            [$standard, $error] = $descriptions[$request->id];
-            $accountCharges = $charges->get($request->user_id);
-            $entry = $accountCharges?->get($standard)
-                ?? ($request->version === 'v1' ? $accountCharges?->get($error) : null);
-
-            $request->charged_minor = $entry === null ? null : -(int) $entry->amount_minor;
-            $request->balance_after = $entry === null ? null : (int) $entry->balance_after;
-            $request->balance_before = $entry === null ? null : (int) $entry->balance_after - (int) $entry->amount_minor;
-        }
     }
 
     public function result(int $id): View

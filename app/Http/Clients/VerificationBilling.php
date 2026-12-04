@@ -3,6 +3,7 @@
 namespace App\Http\Clients;
 
 use Closure;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use LogicException;
@@ -108,5 +109,36 @@ class VerificationBilling
     public static function chargeDescription(string $service, string $version, string $reference): string
     {
         return strtoupper($version).' '.strtoupper($service).' charge · '.$reference;
+    }
+
+    /** @param Collection<int, object> $requests */
+    public static function attachRequestCharges(Collection $requests): void
+    {
+        $descriptions = $requests->mapWithKeys(fn ($request): array => [
+            $request->id => [
+                VerificationBilling::chargeDescription($request->service, $request->version, $request->reference),
+                VerificationProvider::errorChargeDescription($request->service, $request->reference),
+            ],
+        ]);
+
+        $history = DB::table('billing_entries')->whereIn('user_id', $requests->pluck('user_id')->unique())
+            ->select('id', 'user_id', 'description', 'amount_minor', 'actor_id')
+            ->selectRaw('SUM(amount_minor) OVER (PARTITION BY user_id ORDER BY id ROWS UNBOUNDED PRECEDING) AS balance_after');
+
+        $charges = DB::query()->fromSub($history, 'ledger')
+            ->whereIn('description', $descriptions->flatten()->unique())
+            ->where('amount_minor', '<', 0)->whereNull('actor_id')->orderBy('id')->get()
+            ->groupBy('user_id')->map(fn (Collection $entries): Collection => $entries->keyBy('description'));
+
+        foreach ($requests as $request) {
+            [$standard, $error] = $descriptions[$request->id];
+            $accountCharges = $charges->get($request->user_id);
+            $entry = $accountCharges?->get($standard)
+                ?? ($request->version === 'v1' ? $accountCharges?->get($error) : null);
+
+            $request->charged_minor = $entry === null ? null : -(int) $entry->amount_minor;
+            $request->balance_after = $entry === null ? null : (int) $entry->balance_after;
+            $request->balance_before = $entry === null ? null : (int) $entry->balance_after - (int) $entry->amount_minor;
+        }
     }
 }
