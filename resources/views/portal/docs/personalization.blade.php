@@ -11,6 +11,7 @@ Accept: application/json</pre>
     <header class="portal-panel-head"><h2>Request submission</h2></header>
     <div class="portal-panel-body">
         <x-portal.endpoint route="api.personalization.submit" />
+        <p>A newly accepted submission debits the configured price. Status checks are free. An insufficient wallet balance returns HTTP 402. A disabled or unpriced service returns HTTP 503.</p>
         <h3>Example request body</h3>
         <pre class="portal-result">{
   "token": "YOUR_API_KEY",

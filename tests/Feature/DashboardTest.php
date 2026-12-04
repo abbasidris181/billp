@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Http\Clients\VerificationBilling;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
@@ -39,7 +40,10 @@ class DashboardTest extends TestCase
         ]);
 
         $this->get(route('account'))->assertOk()->assertSee('₦1,150.00')->assertSee('Credit received')->assertDontSee('other-reference')->assertDontSee('Admin Dashboard');
-        $this->get(route('portal.billing'))->assertOk()->assertSee('Verification charge')->assertDontSee('Other account credit');
+        $this->get(route('portal.billing'))->assertOk()->assertSee(['Verification charge', 'Balance before', 'Balance after'])
+            ->assertViewHas('entries', fn ($entries): bool => (int) $entries->first()->balance_after === 115000
+                && (int) $entries->last()->balance_after === 140000)
+            ->assertDontSee('Other account credit');
         $this->get(route('portal.requests', ['status' => 'successful', 'version' => 'v2', 'to' => today()->toDateString()]))
             ->assertOk()->assertSee('=owned-reference')->assertDontSee('other-reference');
         $this->get(route('portal.requests', ['q' => 'missing']))->assertOk()->assertSee('No verification requests found.');
@@ -48,6 +52,36 @@ class DashboardTest extends TestCase
         $export = $this->get(route('portal.export', ['service' => 'Identity']))->assertDownload('verification-requests.csv')->streamedContent();
         $this->assertStringContainsString("'=owned-reference", $export);
         $this->assertStringNotContainsString('other-reference', $export);
+    }
+
+    public function test_reserved_verification_funds_are_unavailable_to_other_wallet_debits(): void
+    {
+        [$user, $admin] = User::factory()->count(2)->create();
+        $admin->forceFill(['is_admin' => true, 'role' => 'super_admin'])->save();
+        DB::table('service_prices')->insert(['service' => 'nin', 'version' => 'v2', 'price_minor' => 700, 'available' => true]);
+        DB::table('billing_entries')->insert(['user_id' => $user->id, 'description' => 'Credit', 'amount_minor' => 1000]);
+
+        $billing = app(VerificationBilling::class);
+        $reservation = $billing->reserve($user->id, 'nin', 'v2');
+        $this->assertSame('reserved', $reservation['status']);
+        $this->assertSame('insufficient', $billing->reserve($user->id, 'nin', 'v2')['status']);
+        $this->actingAs($user)->get(route('account'))->assertOk()->assertSee('₦3.00');
+
+        $this->actingAs($admin)->post(route('admin.users.balance', $user), [
+            'transaction_type' => 'debit', 'amount' => '4.00', 'reason' => 'Manual adjustment',
+        ])->assertSessionHasErrors('amount');
+
+        $billing->release($reservation);
+        $this->post(route('admin.users.balance', $user), [
+            'transaction_type' => 'debit', 'amount' => '4.00', 'reason' => 'Manual adjustment',
+        ])->assertRedirect();
+        $this->assertSame(600, VerificationBilling::availableBalance($user->id));
+
+        DB::table('service_prices')->where('service', 'nin')->update(['price_minor' => 400]);
+        $expired = $billing->reserve($user->id, 'nin', 'v2');
+        $this->travel(6)->minutes();
+        $this->assertFalse($billing->settle($expired, 400, 'Expired charge'));
+        $this->assertSame(600, VerificationBilling::availableBalance($user->id));
     }
 
     public function test_api_keys_can_be_replaced_and_are_encrypted_at_rest(): void

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Http\Clients\TrackingProvider;
+use App\Http\Clients\VerificationBilling;
 use App\Jobs\ProcessInstantIpe;
 use App\Models\InstantIpeRequest;
 use Illuminate\Http\RedirectResponse;
@@ -21,7 +22,7 @@ class InstantIpeController extends Controller
     public function index(Request $request): View
     {
         return view('portal.instant-ipe.index', [
-            'balance' => DB::table('billing_entries')->where('user_id', $request->user()->id)->sum('amount_minor'),
+            'balance' => VerificationBilling::availableBalance($request->user()->id),
             'unitPrice' => $this->unitPrice($request->user()->id),
             'records' => $this->records($request->user()->id),
         ]);
@@ -75,7 +76,7 @@ class InstantIpeController extends Controller
             }
 
             $total = $price * count($trackingIds);
-            if (DB::table('billing_entries')->where('user_id', $userId)->sum('amount_minor') < $total) {
+            if (VerificationBilling::availableBalance($userId) < $total) {
                 throw ValidationException::withMessages(['tracking_ids' => 'Insufficient wallet balance.']);
             }
 

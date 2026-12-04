@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
@@ -24,9 +25,12 @@ class PersonalizationApiTest extends TestCase
 
         config(['services.clearance.url' => self::PROVIDER, 'services.clearance.token' => 'mock-provider-token']);
         Http::preventStrayRequests();
+        DB::table('service_prices')->insert([
+            'version' => 'v1', 'service' => 'personalization', 'price_minor' => 600, 'available' => true,
+        ]);
     }
 
-    public function test_submission_and_both_check_methods_preserve_provider_payloads(): void
+    public function test_submission_charges_once_and_both_check_methods_preserve_provider_payloads(): void
     {
         $base = $this->acknowledgement();
         $pending = [...$base, 'data' => ['idNumber' => self::TRACKING_ID, 'photo' => null]];
@@ -41,9 +45,13 @@ class PersonalizationApiTest extends TestCase
         $key = $this->issueKey();
         $this->postJson('/api/personalization', ['token' => $key, 'tracking_id' => self::TRACKING_ID, 'type' => 'info'])
             ->assertCreated()->assertExactJson($base);
+        $this->postJson('/api/personalization', ['token' => $key, 'tracking_id' => self::TRACKING_ID, 'type' => 'info'])
+            ->assertCreated()->assertExactJson($base);
         $this->postJson('/api/personalization/check', ['token' => $key, 'id' => self::PROVIDER_ID])->assertOk()->assertExactJson($pending);
         $this->postJson('/api/personalization/check', ['token' => $key, 'tracking_id' => self::TRACKING_ID])->assertOk()->assertExactJson($successful);
         $this->postJson('/api/personalization/check', ['token' => $key, 'id' => self::PROVIDER_ID])->assertOk()->assertExactJson($failed);
+        $debit = DB::table('billing_entries')->where('amount_minor', '<', 0)->sole();
+        $this->assertSame(-600, (int) $debit->amount_minor);
         $this->assertDatabaseCount('personalization_submissions', 1);
 
         foreach ([
@@ -82,6 +90,7 @@ class PersonalizationApiTest extends TestCase
             ->assertUnprocessable()->assertJsonValidationErrors(['tracking_id', 'id']);
         $this->postJson('/api/personalization', ['token' => $owner, ...$body])->assertStatus(400)->assertExactJson($insufficient);
         $this->assertDatabaseCount('personalization_submissions', 0);
+        $this->assertDatabaseCount('billing_entries', 2);
         $this->postJson('/api/personalization', ['token' => $owner, ...$body])->assertOk();
 
         $this->postJson('/api/personalization/check', ['token' => $anotherUser, 'id' => self::PROVIDER_ID])->assertNotFound()->assertExactJson($notFound);
@@ -89,6 +98,19 @@ class PersonalizationApiTest extends TestCase
         $this->postJson('/api/personalization/check', ['token' => $owner, 'id' => self::PROVIDER_ID])->assertNotFound()->assertExactJson($notFound);
         $this->postJson('/api/personalization/check', ['token' => $owner, 'id' => self::PROVIDER_ID])->assertStatus(502);
         Http::assertSentCount(4);
+    }
+
+    public function test_personalization_rejects_unavailable_services_and_insufficient_wallets_before_calling_provider(): void
+    {
+        Http::fake();
+        $payload = ['token' => $this->issueKey(0), 'tracking_id' => self::TRACKING_ID, 'type' => 'info'];
+
+        $this->postJson('/api/personalization', $payload)->assertStatus(402)->assertExactJson(['success' => false, 'message' => 'Insufficient balance.']);
+        DB::table('service_prices')->update(['price_minor' => null]);
+        $this->postJson('/api/personalization', $payload)->assertStatus(503);
+
+        Http::assertNothingSent();
+        $this->assertDatabaseCount('billing_entries', 0);
     }
 
     /** @return array{success: bool, id: int, tracking_id: string, status: string, express: bool, message: string} */
@@ -101,9 +123,14 @@ class PersonalizationApiTest extends TestCase
         ];
     }
 
-    private function issueKey(): string
+    private function issueKey(int $balance = 5000): string
     {
         $user = User::factory()->create();
+
+        if ($balance > 0) {
+            DB::table('billing_entries')->insert(['user_id' => $user->id, 'description' => 'Wallet funding', 'amount_minor' => $balance]);
+        }
+
         $this->actingAs($user)->post(route('portal.key'))->assertRedirect(route('portal.api'));
 
         return $user->fresh()->api_key;

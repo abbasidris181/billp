@@ -4,6 +4,7 @@ use App\Jobs\ProcessInstantIpe;
 use App\Models\InstantIpeRequest;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schedule;
 
 Artisan::command('inspire', function () {
@@ -22,3 +23,6 @@ Schedule::call(function (): void {
     InstantIpeRequest::whereIn('status', InstantIpeRequest::CHECKABLE)->where('next_check_at', '<=', now())->select('id')
         ->eachById(fn (InstantIpeRequest $record) => ProcessInstantIpe::dispatch($record->id, check: true)->onConnection('database')->onQueue('instant-ipe'));
 })->name('instant-ipe-recovery-and-status')->everyMinute()->withoutOverlapping(5);
+
+Schedule::call(fn () => DB::table('verification_wallet_reservations')->where('expires_at', '<=', now())->delete())
+    ->name('clear-expired-verification-wallet-reservations')->daily();

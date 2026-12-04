@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api\V1;
 
 use App\Http\Clients\TrackingProvider;
+use App\Http\Clients\VerificationBilling;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\ClearanceRequest;
 use Illuminate\Http\Client\ConnectionException;
@@ -14,7 +15,7 @@ class IpeClearingController extends Controller
 {
     public function __construct(private TrackingProvider $provider) {}
 
-    public function submit(ClearanceRequest $request): JsonResponse
+    public function submit(ClearanceRequest $request, VerificationBilling $billing): JsonResponse
     {
         $trackingId = $request->validated('tracking_id');
         $digest = $this->digest($trackingId);
@@ -25,25 +26,53 @@ class IpeClearingController extends Controller
             return $this->duplicate();
         }
 
-        $response = $this->send('/api/clearance', $trackingId);
+        $reservation = $billing->reserve($userId, 'ipeclearing', 'v1');
 
-        if ($response instanceof JsonResponse) {
-            return $response;
+        if ($reservation['status'] === 'unavailable') {
+            return response()->json(['error' => 'Clearance is currently unavailable.'], 503);
         }
 
-        $message = $response->json('success');
-
-        if (! $response->successful() || ! is_string($message)) {
-            return $this->providerError($response);
+        if ($reservation['status'] === 'insufficient') {
+            return response()->json(['error' => 'Insufficient balance.'], 402);
         }
 
-        DB::table('clearance_submissions')->insertOrIgnore(['tracking_digest' => $digest, 'user_id' => $userId]);
+        try {
+            $response = $this->send('/api/clearance', $trackingId);
 
-        if ($this->owner($digest) !== $userId) {
-            return $this->duplicate();
+            if ($response instanceof JsonResponse) {
+                return $response;
+            }
+
+            $message = $response->json('success');
+
+            if (! $response->successful() || ! is_string($message)) {
+                return $this->providerError($response);
+            }
+
+            $settled = $billing->settle(
+                $reservation,
+                $reservation['price'],
+                VerificationBilling::chargeDescription('ipeclearing', 'v1', $reservation['reference']),
+                fn (): bool => DB::table('clearance_submissions')
+                    ->insertOrIgnore(['tracking_digest' => $digest, 'user_id' => $userId]) > 0,
+            );
+
+            if (! $settled) {
+                $owner = $this->owner($digest);
+
+                if ($owner === null) {
+                    return response()->json(['error' => 'Clearance submission could not be confirmed.'], 503);
+                }
+
+                if ($owner !== $userId) {
+                    return $this->duplicate();
+                }
+            }
+
+            return response()->json(['success' => $message], $response->status());
+        } finally {
+            $billing->release($reservation);
         }
-
-        return response()->json(['success' => $message], $response->status());
     }
 
     public function status(ClearanceRequest $request): JsonResponse

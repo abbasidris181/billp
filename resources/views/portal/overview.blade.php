@@ -14,7 +14,7 @@
     </div>
     <section class="portal-panel">
         <header class="portal-panel-head"><h2>Recent verification requests</h2><a class="portal-link" href="{{ route('portal.requests') }}">View all <x-portal.icon name="arrow" /></a></header>
-        <x-portal.request-table :records="$requests" empty="No verification requests yet." />
+        <x-portal.request-table :records="$requests" :show-charge="true" empty="No verification requests yet." />
     </section>
     <section class="portal-panel">
         <header class="portal-panel-head"><h2>Recent credits</h2><a class="portal-link" href="{{ route('portal.billing') }}">View billing <x-portal.icon name="arrow" /></a></header>

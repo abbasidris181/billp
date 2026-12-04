@@ -28,12 +28,23 @@ class VerificationApiTest extends TestCase
 
         config(['services.verification.url' => self::PROVIDER, 'services.verification.token' => 'mock-provider-token']);
         Http::preventStrayRequests();
+
+        foreach (['v1' => ['nin', 'phone', 'bvn', 'bvn-by-phone'], 'v2' => ['nin', 'phone', 'bvn']] as $version => $services) {
+            foreach ($services as $service) {
+                DB::table('service_prices')->insert([
+                    'service' => $service, 'version' => $version, 'price_minor' => 0, 'available' => true,
+                ]);
+            }
+        }
     }
 
     public function test_each_identity_endpoint_forwards_the_expected_contract_and_records_only_metadata(): void
     {
         $user = User::factory()->create();
         $key = $this->issueKey($user);
+        DB::table('service_prices')->where('version', 'v1')->update(['price_minor' => 325]);
+        DB::table('billing_entries')->insert(['user_id' => $user->id, 'description' => 'Credit', 'amount_minor' => 975]);
+
         Http::fake([
             self::PROVIDER.'/*' => Http::response([
                 'status' => true,
@@ -74,6 +85,8 @@ class VerificationApiTest extends TestCase
         }
 
         Http::assertSentCount(3);
+        $this->assertSame(3, DB::table('billing_entries')->where('user_id', $user->id)->where('amount_minor', -325)->count());
+        $this->assertSame(0, (int) DB::table('billing_entries')->where('user_id', $user->id)->sum('amount_minor'));
     }
 
     public function test_validation_unavailable_routes_and_rotated_keys_never_reach_the_provider(): void
@@ -103,6 +116,8 @@ class VerificationApiTest extends TestCase
     {
         $user = User::factory()->create();
         $key = $this->issueKey($user);
+        DB::table('service_prices')->where('service', 'nin')->where('version', 'v1')->update(['price_minor' => 250]);
+        DB::table('billing_entries')->insert(['user_id' => $user->id, 'description' => 'Credit', 'amount_minor' => 250]);
         Http::fake([
             self::PROVIDER.'/*' => Http::sequence()
                 ->push(['status' => false, 'message' => 'No matching record'], 404)
@@ -120,6 +135,8 @@ class VerificationApiTest extends TestCase
             ]);
         }
 
+        $this->assertDatabaseCount('billing_entries', 1);
+        $this->assertDatabaseCount('verification_wallet_reservations', 0);
         $this->get(route('portal.page', 'docs-v1'))->assertOk()
             ->assertSee(['/api/v1/nin', '/api/v1/phone', '/api/v1/bvn', '/api/personalization', '/api/clearance']);
     }
@@ -137,7 +154,7 @@ class VerificationApiTest extends TestCase
         $this->actingAs($admin)->get(route('admin.error-charge'))->assertOk()->assertSee('Error Charge');
         $this->post(route('admin.error-charge.save'), ['charge_errors' => '1'])->assertRedirect(route('admin.error-charge'));
 
-        DB::table('service_prices')->insert(['service' => 'nin', 'version' => 'v1', 'price_minor' => 500, 'error_charge_minor' => 100]);
+        DB::table('service_prices')->where('service', 'nin')->where('version', 'v1')->update(['error_charge_minor' => 100]);
         DB::table('billing_entries')->insert(['user_id' => $user->id, 'description' => 'Credit', 'amount_minor' => 200]);
 
         Http::fake([self::PROVIDER.'/*' => Http::sequence()
@@ -207,7 +224,9 @@ class VerificationApiTest extends TestCase
         ]);
 
         DB::table('verification_settings')->insert(['version' => 'v1', 'charge_errors' => true]);
-        DB::table('service_prices')->insert(['service' => 'nin', 'version' => 'v1', 'price_minor' => 500, 'error_charge_minor' => 100]);
+        DB::table('service_prices')->where('service', 'nin')->where('version', 'v1')->update(['price_minor' => 500, 'error_charge_minor' => 100]);
+        DB::table('service_prices')->where('version', 'v2')->update(['price_minor' => 125]);
+        DB::table('billing_entries')->insert(['user_id' => $user->id, 'description' => 'Credit', 'amount_minor' => 250]);
 
         foreach (['nin' => '12345678901', 'phone' => '08012345678'] as $type => $number) {
             $payload = ['type' => $type, 'idNumber' => $number, 'consent' => true];
@@ -226,6 +245,8 @@ class VerificationApiTest extends TestCase
         $this->postJson('/api/v2/nin', ['type' => 'phone', 'idNumber' => '12345678901', 'consent' => true], $headers)
             ->assertUnprocessable()->assertJsonValidationErrors('type');
         Http::assertSentCount(2);
+        $this->assertSame(2, DB::table('billing_entries')->where('user_id', $user->id)->where('amount_minor', -125)->count());
+        $this->assertSame(0, (int) DB::table('billing_entries')->where('user_id', $user->id)->sum('amount_minor'));
     }
 
     public function test_site_branding_and_documented_endpoints_use_app_configuration(): void
@@ -269,6 +290,8 @@ class VerificationApiTest extends TestCase
     {
         $user = User::factory()->create();
         $headers = ['Authorization' => 'Bearer '.$this->issueKey($user)];
+        DB::table('service_prices')->where('service', 'bvn')->where('version', 'v2')->update(['price_minor' => 500]);
+        DB::table('billing_entries')->insert(['user_id' => $user->id, 'description' => 'Credit', 'amount_minor' => 500]);
         $payload = ['type' => 'bvn', 'idNumber' => '12345678901', 'consent' => true];
         $identity = ['firstName' => 'EXAMPLE', 'idNumber' => '12345678901', 'bvn' => '12345678901', 'phoneNumber1' => '08000000000',
             'email' => 'user@example.com', 'enrollmentBank' => 'EXAMPLE BANK', 'stateOfResidence' => ' ', 'watchListed' => 'NO', 'base64Image' => 'BASE64_PHOTO'];
@@ -280,6 +303,47 @@ class VerificationApiTest extends TestCase
         $this->assertDatabaseHas('verification_requests', [
             'user_id' => $user->id, 'service' => 'bvn', 'version' => 'v2', 'reference' => $response->json('transID'), 'result' => null,
         ]);
+        $this->assertDatabaseHas('billing_entries', ['user_id' => $user->id, 'amount_minor' => -500]);
         $this->get(route('portal.docs.service', ['v2', 'bvn']))->assertOk()->assertSee(['/api/v2/bvn', 'phoneNumber1']);
+    }
+
+    public function test_paid_verification_uses_the_user_rate_and_blocks_provider_when_balance_is_too_low(): void
+    {
+        $user = User::factory()->create();
+        $headers = ['Authorization' => 'Bearer '.$this->issueKey($user)];
+        $price = DB::table('service_prices')->where('service', 'bvn-by-phone')->where('version', 'v1')->firstOrFail();
+        DB::table('service_prices')->where('id', $price->id)->update(['price_minor' => 600, 'error_charge_minor' => 400]);
+        DB::table('user_service_prices')->insert([
+            'user_id' => $user->id, 'service_price_id' => $price->id, 'price_minor' => 350,
+        ]);
+        DB::table('verification_settings')->insert(['version' => 'v1', 'charge_errors' => true]);
+        DB::table('billing_entries')->insert(['user_id' => $user->id, 'description' => 'Credit', 'amount_minor' => 500]);
+        Http::fake([self::PROVIDER.'/api/v2/verify' => Http::response([
+            'status' => true, 'cached' => false, 'message' => ['firstName' => 'EXAMPLE'],
+        ])]);
+        $payload = ['type' => 'bvn_with_phone', 'idNumber' => '08000000000', 'consent' => true];
+
+        $this->postJson(route('api.v1.bvn-by-phone'), $payload, $headers)->assertOk();
+        $this->postJson(route('api.v1.bvn-by-phone'), $payload, $headers)->assertPaymentRequired()
+            ->assertJsonPath('message', 'Insufficient balance.');
+
+        Http::assertSentCount(1);
+        $this->assertDatabaseHas('billing_entries', ['user_id' => $user->id, 'amount_minor' => -350]);
+        $this->assertDatabaseCount('billing_entries', 2);
+        $this->assertDatabaseCount('verification_requests', 1);
+    }
+
+    public function test_identity_service_without_an_enabled_rate_does_not_contact_provider(): void
+    {
+        $user = User::factory()->create();
+        $headers = ['Authorization' => 'Bearer '.$this->issueKey($user)];
+        DB::table('service_prices')->where('service', 'phone')->where('version', 'v2')->update(['available' => false]);
+        Http::fake();
+
+        $this->postJson(route('api.v2.phone'), ['type' => 'phone', 'idNumber' => '08012345678', 'consent' => true], $headers)
+            ->assertServiceUnavailable()->assertJsonPath('message', 'Verification is currently unavailable.');
+
+        Http::assertNothingSent();
+        $this->assertDatabaseCount('billing_entries', 0);
     }
 }

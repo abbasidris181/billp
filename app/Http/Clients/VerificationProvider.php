@@ -8,7 +8,6 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
-use Illuminate\Support\Str;
 
 class VerificationProvider
 {
@@ -23,9 +22,10 @@ class VerificationProvider
         'photo', 'signature', 'idNumber', 'trackingId',
     ];
 
+    public function __construct(private VerificationBilling $billing) {}
+
     public function verify(VerifyIdentityRequest $request, string $path): JsonResponse
     {
-        $data = $request->validated();
         $baseUrl = config('services.verification.url');
         $token = config('services.verification.token');
 
@@ -34,57 +34,73 @@ class VerificationProvider
             return response()->json(['status' => false, 'message' => 'Verification is currently unavailable.'], 503);
         }
 
-        $fee = $request->apiVersion() === 'v1' ? $this->errorFee($request->service()) : 0;
+        $reservation = $this->billing->reserve(
+            $request->user()->id,
+            $request->service(),
+            $request->apiVersion(),
+            includeErrorFee: $request->apiVersion() === 'v1',
+        );
 
-        if ($fee > 0 && $this->balance($request->user()->id) < $fee) {
-            return $this->failure(' ', self::INSUFFICIENT_BALANCE, 402);
+        if ($reservation['status'] !== 'reserved') {
+            return $reservation['status'] === 'insufficient'
+                ? $this->failure(' ', self::INSUFFICIENT_BALANCE, 402)
+                : response()->json(['status' => false, 'message' => 'Verification is currently unavailable.'], 503);
         }
 
-        $reference = (string) Str::uuid();
+        try {
+            return $this->runVerification($request, rtrim($baseUrl, '/').$path, $token, $reservation);
+        } finally {
+            $this->billing->release($reservation);
+        }
+    }
+
+    /** @param array{status: 'reserved', reference: string, user_id: int, price: int, error_fee: int} $reservation */
+    private function runVerification(VerifyIdentityRequest $request, string $url, string $token, array $reservation): JsonResponse
+    {
+        $data = $request->validated();
+        $reference = $reservation['reference'];
 
         try {
             $response = Http::acceptJson()->asJson()->withToken($token)
                 ->withoutRedirecting()->connectTimeout(5)->timeout(30)
-                ->post(rtrim($baseUrl, '/').$path, $data);
+                ->post($url, $data);
         } catch (ConnectionException) {
-            return $this->connectionFailure($request, $reference, $fee);
+            return $this->connectionFailure($request, $reservation);
         }
 
         $payload = $response->json();
-
         $message = data_get($payload, 'message');
 
         if (in_array($response->status(), [408, 504], true) || $message === self::TIMEOUT_RESTORED) {
-            return $this->connectionFailure($request, $reference, $fee);
+            return $this->connectionFailure($request, $reservation);
         }
 
         if (data_get($payload, 'status') === false) {
             if ($message === self::INSUFFICIENT_BALANCE) {
-                $this->record($request, $reference, 'failed');
-
-                return $this->failure(' ', self::INSUFFICIENT_BALANCE, 402);
-            }
-
-            if (! $this->recordFailure($request, $reference, $fee)) {
-                return $this->failure(' ', self::INSUFFICIENT_BALANCE, 402);
+                return $this->providerFailure($request, $reservation, self::INSUFFICIENT_BALANCE, 402);
             }
 
             $noMatch = $response->successful() || in_array($response->status(), [404, 422], true);
             $fallback = $noMatch ? 'Verification was unsuccessful.' : 'The verification provider returned an invalid response.';
 
-            return $this->failure($reference, is_string($message) ? $message : $fallback, $noMatch ? 422 : 502);
+            return $this->providerFailure($request, $reservation, is_string($message) ? $message : $fallback, $noMatch ? 422 : 502, chargeError: true);
         }
 
         $identity = data_get($payload, 'message');
 
         if (! $response->successful() || data_get($payload, 'status') !== true || ! is_array($identity)
             || ! array_intersect_key($identity, array_flip(['firstName', 'lastName', 'idNumber']))) {
-            $this->record($request, $reference, 'failed');
-
-            return $this->failure($reference, 'The verification provider returned an invalid response.', 502);
+            return $this->providerFailure($request, $reservation, 'The verification provider returned an invalid response.', 502);
         }
 
-        $this->record($request, $reference, 'successful');
+        if (! $this->billing->settle(
+            $reservation,
+            $reservation['price'],
+            VerificationBilling::chargeDescription($request->service(), $request->apiVersion(), $reference),
+            fn (): bool => $this->record($request, $reference, 'successful'),
+        )) {
+            return $this->failure($reference, 'Verification could not be completed.', 503);
+        }
 
         $fields = match (true) {
             $data['type'] === 'nin' => [...self::IDENTITY_FIELDS, 'nokState', 'religion', 'status', 'isConsent', 'type', 'country'],
@@ -105,63 +121,41 @@ class VerificationProvider
         ]);
     }
 
-    private function errorFee(string $service): int
+    /** @param array{status: 'reserved', reference: string, user_id: int, price: int, error_fee: int} $reservation */
+    private function connectionFailure(VerifyIdentityRequest $request, array $reservation): JsonResponse
     {
-        if (! DB::table('verification_settings')->where('version', 'v1')->value('charge_errors')) {
-            return 0;
+        $message = $reservation['error_fee'] > 0
+            ? 'Connection failed or timed out. An error charge was applied.'
+            : self::TIMEOUT_RESTORED;
+
+        return $this->providerFailure($request, $reservation, $message, 503, chargeError: true);
+    }
+
+    /** @param array{status: 'reserved', reference: string, user_id: int, price: int, error_fee: int} $reservation */
+    private function providerFailure(VerifyIdentityRequest $request, array $reservation, string $message, int $status, bool $chargeError = false): JsonResponse
+    {
+        $reference = $reservation['reference'];
+
+        if (! $this->billing->settle(
+            $reservation,
+            $chargeError ? $reservation['error_fee'] : 0,
+            self::errorChargeDescription($request->service(), $reference),
+            fn (): bool => $this->record($request, $reference, 'failed'),
+        )) {
+            return $this->failure($reference, 'Verification could not be completed.', 503);
         }
 
-        return (int) DB::table('service_prices')->where('service', $service)->where('version', 'v1')->value('error_charge_minor');
+        return $this->failure($status === 402 ? ' ' : $reference, $message, $status);
     }
 
-    private function balance(int $userId): int
+    public static function errorChargeDescription(string $service, string $reference): string
     {
-        return (int) DB::table('billing_entries')->where('user_id', $userId)->sum('amount_minor');
+        return 'V1 '.strtoupper($service).' error charge · '.$reference;
     }
 
-    private function connectionFailure(VerifyIdentityRequest $request, string $reference, int $fee): JsonResponse
+    private function record(VerifyIdentityRequest $request, string $reference, string $status): bool
     {
-        if (! $this->recordFailure($request, $reference, $fee)) {
-            return $this->failure(' ', self::INSUFFICIENT_BALANCE, 402);
-        }
-
-        $message = $fee > 0 ? 'Connection failed or timed out. An error charge was applied.' : self::TIMEOUT_RESTORED;
-
-        return $this->failure($reference, $message, 503);
-    }
-
-    private function recordFailure(VerifyIdentityRequest $request, string $reference, int $fee): bool
-    {
-        if ($fee === 0) {
-            $this->record($request, $reference, 'failed');
-
-            return true;
-        }
-
-        return DB::transaction(function () use ($request, $reference, $fee): bool {
-            $userId = $request->user()->id;
-            DB::table('users')->where('id', $userId)->lockForUpdate()->first();
-            $this->record($request, $reference, 'failed');
-
-            if ($this->balance($userId) < $fee) {
-                return false;
-            }
-
-            DB::table('billing_entries')->insert([
-                'user_id' => $userId,
-                'description' => 'V1 '.strtoupper($request->service()).' error charge · '.$reference,
-                'amount_minor' => -$fee,
-                'created_at' => now(),
-                'updated_at' => now(),
-            ]);
-
-            return true;
-        }, 3);
-    }
-
-    private function record(VerifyIdentityRequest $request, string $reference, string $status): void
-    {
-        DB::table('verification_requests')->insert([
+        return DB::table('verification_requests')->insert([
             'user_id' => $request->user()->id,
             'reference' => $reference,
             'service' => $request->service(),

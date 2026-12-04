@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Clients\VerificationBilling;
 use App\Models\User;
 use Closure;
 use Illuminate\Http\RedirectResponse;
@@ -240,7 +241,7 @@ class UserManagementController extends Controller
             $ledger = DB::table('billing_entries');
             $isDebit = $data['transaction_type'] === 'debit';
 
-            if ($isDebit && (clone $ledger)->where('user_id', $locked->id)->sum('amount_minor') < $amount) {
+            if ($isDebit && VerificationBilling::availableBalance($locked->id) < $amount) {
                 throw ValidationException::withMessages(['amount' => 'The debit exceeds the available balance.']);
             }
 

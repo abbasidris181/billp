@@ -68,9 +68,10 @@ Accept: application/json</pre>
   },
   "transID": "YOUR_TRANSACTION_REFERENCE"
 }</pre>
+        <p>Successful verifications debit your configured service price. The service must be enabled and your wallet must have sufficient funds.</p>
         <h3>Error codes</h3>
         <p>When the provider returns <code>status: false</code>, {{ config('app.name') }} forwards its message. A no-match response uses HTTP 422, and other provider errors use HTTP 502.</p>
-        <p><code>401</code> invalid key · @if ($version === 'v1')<code>402</code> insufficient balance · @endif<code>422</code> invalid input or no match · <code>429</code> rate limit · <code>501</code> service pending · <code>502</code> invalid provider response · <code>503</code> provider unavailable.</p>
+        <p><code>401</code> invalid key · <code>402</code> insufficient balance · <code>422</code> invalid input or no match · <code>429</code> rate limit · <code>502</code> invalid provider response · <code>503</code> service unavailable.</p>
         @if ($version === 'v1')
             <p>If v1 error charging is enabled, timeouts and unsuccessful verifications can incur the service’s configured error fee. An insufficient-balance response carries a blank <code>transID</code>.</p>
         @endif

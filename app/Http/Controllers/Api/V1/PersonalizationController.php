@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api\V1;
 
 use App\Http\Clients\TrackingProvider;
+use App\Http\Clients\VerificationBilling;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\CheckPersonalizationRequest;
 use App\Http\Requests\SubmitPersonalizationRequest;
@@ -16,7 +17,7 @@ class PersonalizationController extends Controller
 {
     public function __construct(private TrackingProvider $provider) {}
 
-    public function submit(SubmitPersonalizationRequest $request): JsonResponse
+    public function submit(SubmitPersonalizationRequest $request, VerificationBilling $billing): JsonResponse
     {
         $data = $request->validated();
         $digest = $this->digest($data['tracking_id']);
@@ -27,44 +28,75 @@ class PersonalizationController extends Controller
             return $this->notFound();
         }
 
-        $response = $this->send('/api/personalization', $data);
-        if ($response instanceof JsonResponse) {
-            return $response;
+        $reservation = $billing->reserve($userId, 'personalization', 'v1');
+
+        if ($reservation['status'] === 'unavailable') {
+            return $this->failure('Personalization is currently unavailable.', 503);
         }
 
-        $payload = $this->payload($response);
-        if ($payload instanceof JsonResponse) {
-            return $payload;
+        if ($reservation['status'] === 'insufficient') {
+            return $this->failure('Insufficient balance.', 402);
         }
 
-        if ($payload->success === false) {
+        try {
+            $response = $this->send('/api/personalization', $data);
+            if ($response instanceof JsonResponse) {
+                return $response;
+            }
+
+            $payload = $this->payload($response);
+            if ($payload instanceof JsonResponse) {
+                return $payload;
+            }
+
+            if ($payload->success === false) {
+                return response()->json($payload, $response->status());
+            }
+
+            if (! $this->matchesTracking($payload, $digest)) {
+                return $this->invalidResponse();
+            }
+
+            $conflict = false;
+            $settled = $billing->settle(
+                $reservation,
+                $reservation['price'],
+                VerificationBilling::chargeDescription('personalization', 'v1', $reservation['reference']),
+                function () use ($digest, $userId, $payload, &$conflict): bool {
+                    $created = DB::table('personalization_tracking')->insertOrIgnore(['tracking_digest' => $digest, 'user_id' => $userId]);
+
+                    if ($this->owner($digest) !== $userId) {
+                        $conflict = true;
+
+                        return false;
+                    }
+
+                    $saved = DB::table('personalization_submissions')->insertOrIgnore([
+                        'provider_id' => $payload->id,
+                        'tracking_digest' => $digest,
+                    ]) > 0;
+                    $conflict = ! $saved && ! $this->hasSubmission($payload->id, $digest);
+
+                    if ($conflict && $created) {
+                        DB::table('personalization_tracking')->where('tracking_digest', $digest)->delete();
+                    }
+
+                    return $saved;
+                },
+            );
+
+            if ($conflict) {
+                return $this->notFound();
+            }
+
+            if (! $settled && ! ($this->owner($digest) === $userId && $this->hasSubmission($payload->id, $digest))) {
+                return $this->failure('Personalization submission could not be confirmed.', 503);
+            }
+
             return response()->json($payload, $response->status());
+        } finally {
+            $billing->release($reservation);
         }
-
-        if (! $this->matchesTracking($payload, $digest)) {
-            return $this->invalidResponse();
-        }
-
-        $saved = DB::transaction(function () use ($digest, $userId, $payload): bool {
-            $created = DB::table('personalization_tracking')->insertOrIgnore(['tracking_digest' => $digest, 'user_id' => $userId]);
-            if ($this->owner($digest) !== $userId) {
-                return false;
-            }
-
-            DB::table('personalization_submissions')->insertOrIgnore([
-                'provider_id' => $payload->id,
-                'tracking_digest' => $digest,
-            ]);
-
-            $saved = $this->hasSubmission($payload->id, $digest);
-            if (! $saved && $created) {
-                DB::table('personalization_tracking')->where('tracking_digest', $digest)->delete();
-            }
-
-            return $saved;
-        }, 3);
-
-        return $saved ? response()->json($payload, $response->status()) : $this->notFound();
     }
 
     public function check(CheckPersonalizationRequest $request): JsonResponse

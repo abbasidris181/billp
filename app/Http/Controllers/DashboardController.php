@@ -2,6 +2,8 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Clients\VerificationBilling;
+use App\Http\Clients\VerificationProvider;
 use App\Http\Requests\RequestHistoryFilter;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Http\RedirectResponse;
@@ -23,11 +25,25 @@ class DashboardController extends Controller
         $entries = DB::table('billing_entries')->where('user_id', $request->user()->id);
         $requests = DB::table('verification_requests')->where('user_id', $request->user()->id);
 
+        $recent = (clone $requests)->latest()->orderByDesc('id')->limit(5)->get();
+        $charges = (clone $entries)->where('amount_minor', '<', 0)
+            ->whereIn('description', $recent->flatMap(fn ($record): array => [
+                VerificationBilling::chargeDescription($record->service, $record->version, $record->reference),
+                VerificationProvider::errorChargeDescription($record->service, $record->reference),
+            ]))
+            ->pluck('amount_minor', 'description');
+
+        foreach ($recent as $record) {
+            $charge = $charges->get(VerificationBilling::chargeDescription($record->service, $record->version, $record->reference))
+                ?? $charges->get(VerificationProvider::errorChargeDescription($record->service, $record->reference));
+            $record->charged_minor = $charge === null ? null : abs((int) $charge);
+        }
+
         return view('portal.overview', [
-            'balance' => (clone $entries)->sum('amount_minor'),
+            'balance' => VerificationBilling::availableBalance($request->user()->id),
             'counts' => (clone $requests)->selectRaw('status, count(*) as total')->groupBy('status')->pluck('total', 'status'),
-            'requests' => $requests->latest()->orderByDesc('id')->limit(5)->get(),
-            'credits' => $entries->where('amount_minor', '>', 0)->latest()->orderByDesc('id')->limit(5)->get(),
+            'requests' => $recent,
+            'credits' => $this->ledger($request->user()->id)->where('amount_minor', '>', 0)->latest()->orderByDesc('id')->limit(5)->get(),
         ]);
     }
 
@@ -99,8 +115,16 @@ class DashboardController extends Controller
 
         return view('portal.billing', [
             'balance' => (clone $entries)->sum('amount_minor'),
-            'entries' => $entries->latest()->orderByDesc('id')->paginate(15),
+            'entries' => $this->ledger($request->user()->id)->latest()->orderByDesc('id')->paginate(15),
         ]);
+    }
+
+    private function ledger(int $userId): Builder
+    {
+        $history = DB::table('billing_entries')->where('user_id', $userId)->select('billing_entries.*')
+            ->selectRaw('SUM(amount_minor) OVER (ORDER BY id ROWS UNBOUNDED PRECEDING) AS balance_after');
+
+        return DB::query()->fromSub($history, 'ledger');
     }
 
     public function pricing(Request $request): View
