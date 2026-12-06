@@ -93,7 +93,7 @@ class InstantIpeController extends Controller
                         'tracking_id' => $trackingId, 'price_minor' => $price, 'created_at' => $now, 'updated_at' => $now,
                     ];
                     $entries[] = [
-                        'user_id' => $userId, 'description' => 'Instant-ipe charge · '.$reference,
+                        'user_id' => $userId, 'description' => VerificationBilling::chargeDescription('instant-ipe', 'v1', $reference),
                         'amount_minor' => -$price, 'created_at' => $now, 'updated_at' => $now,
                     ];
                 }

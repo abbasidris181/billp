@@ -11,6 +11,7 @@ use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Response;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use stdClass;
 
 class PersonalizationController extends Controller
@@ -62,7 +63,7 @@ class PersonalizationController extends Controller
                 $reservation,
                 $reservation['price'],
                 VerificationBilling::chargeDescription('personalization', 'v1', $reservation['reference']),
-                function () use ($digest, $userId, $payload, &$conflict): bool {
+                function () use ($digest, $userId, $payload, $reservation, &$conflict): bool {
                     $created = DB::table('personalization_tracking')->insertOrIgnore(['tracking_digest' => $digest, 'user_id' => $userId]);
 
                     if ($this->owner($digest) !== $userId) {
@@ -79,6 +80,19 @@ class PersonalizationController extends Controller
 
                     if ($conflict && $created) {
                         DB::table('personalization_tracking')->where('tracking_digest', $digest)->delete();
+                    }
+
+                    if ($saved) {
+                        DB::table('verification_requests')->insert([
+                            'user_id' => $userId,
+                            'reference' => $reservation['reference'],
+                            'service' => 'personalization',
+                            'version' => 'v1',
+                            'status' => $this->historyStatus($payload->status) ?? 'pending',
+                            'result' => json_encode(['provider_id' => (string) $payload->id], JSON_THROW_ON_ERROR),
+                            'created_at' => now(),
+                            'updated_at' => now(),
+                        ]);
                     }
 
                     return $saved;
@@ -127,7 +141,26 @@ class PersonalizationController extends Controller
             return $this->invalidResponse();
         }
 
+        $status = $payload->success ? $this->historyStatus($payload->status) : null;
+
+        if ($status !== null) {
+            DB::table('verification_requests')->where('user_id', $request->user()->id)
+                ->where('service', 'personalization')->where('version', 'v1')
+                ->where('result->provider_id', (string) $payload->id)
+                ->update(['status' => $status, 'updated_at' => now()]);
+        }
+
         return response()->json($payload, $response->status());
+    }
+
+    private function historyStatus(string $status): ?string
+    {
+        return match (Str::lower($status)) {
+            'in-progress' => 'pending',
+            'successful' => 'successful',
+            'failed' => 'failed',
+            default => null,
+        };
     }
 
     /** @param array<string, int|string> $data */

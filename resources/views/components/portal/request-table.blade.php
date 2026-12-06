@@ -19,7 +19,7 @@
                             <td>@if($record->balance_after !== null)<x-portal.amount :minor="$record->balance_after" />@else — @endif</td>
                         @endif
                         <td><x-portal.status :status="$record->status" /></td><td>{{ $record->created_at }}</td>
-                        <td><a class="portal-link" href="{{ route($admin ? 'admin.result' : 'portal.result', $record->id) }}">Details<span class="sr-only"> for {{ $record->reference }}</span></a></td>
+                        <td><a class="portal-link" href="{{ route($admin ? 'admin.result' : 'portal.result', ['id' => $record->id] + (isset($record->source) && $record->source !== 'verification' ? ['source' => $record->source] : [])) }}">Details<span class="sr-only"> for {{ $record->reference }}</span></a></td>
                     </tr>
                 @endforeach
             </tbody>

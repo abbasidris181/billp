@@ -108,6 +108,10 @@ class VerificationBilling
 
     public static function chargeDescription(string $service, string $version, string $reference): string
     {
+        if ($service === 'instant-ipe') {
+            return 'Instant-ipe charge · '.$reference;
+        }
+
         return strtoupper($version).' '.strtoupper($service).' charge · '.$reference;
     }
 
@@ -115,7 +119,7 @@ class VerificationBilling
     public static function attachRequestCharges(Collection $requests): void
     {
         $descriptions = $requests->mapWithKeys(fn ($request): array => [
-            $request->id => [
+            $request->reference => [
                 VerificationBilling::chargeDescription($request->service, $request->version, $request->reference),
                 VerificationProvider::errorChargeDescription($request->service, $request->reference),
             ],
@@ -131,7 +135,7 @@ class VerificationBilling
             ->groupBy('user_id')->map(fn (Collection $entries): Collection => $entries->keyBy('description'));
 
         foreach ($requests as $request) {
-            [$standard, $error] = $descriptions[$request->id];
+            [$standard, $error] = $descriptions[$request->reference];
             $accountCharges = $charges->get($request->user_id);
             $entry = $accountCharges?->get($standard)
                 ?? ($request->version === 'v1' ? $accountCharges?->get($error) : null);

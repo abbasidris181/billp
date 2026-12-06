@@ -2,11 +2,13 @@
 
 namespace Tests\Feature;
 
+use App\Http\Clients\VerificationBilling;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Str;
 use Tests\TestCase;
 
 class PersonalizationApiTest extends TestCase
@@ -53,6 +55,24 @@ class PersonalizationApiTest extends TestCase
         $debit = DB::table('billing_entries')->where('amount_minor', '<', 0)->sole();
         $this->assertSame(-600, (int) $debit->amount_minor);
         $this->assertDatabaseCount('personalization_submissions', 1);
+
+        $history = DB::table('verification_requests')->sole();
+        $this->assertSame('failed', $history->status);
+        $legacyReference = (string) Str::uuid();
+        DB::table('billing_entries')->insert([
+            'user_id' => $debit->user_id,
+            'description' => VerificationBilling::chargeDescription('personalization', 'v1', $legacyReference),
+            'amount_minor' => -800,
+            'created_at' => now(),
+        ]);
+
+        $this->get(route('portal.requests', ['service' => 'personalization']))->assertOk()
+            ->assertSee([$history->reference, $legacyReference, '2 requests', '₦6.00', '₦8.00', '₦50.00', '₦44.00', '₦36.00']);
+        $this->get(route('portal.result', $history->id))->assertOk()
+            ->assertSee('provider_id')->assertDontSee('EXAMPLE');
+        $export = $this->get(route('portal.export', ['service' => 'personalization']))->assertOk()->streamedContent();
+        $this->assertStringContainsString($history->reference.',personalization,v1,failed', $export);
+        $this->assertStringContainsString($legacyReference.',personalization,v1,submitted', $export);
 
         foreach ([
             ['/api/personalization', ['tracking_id' => self::TRACKING_ID, 'type' => 'info']],

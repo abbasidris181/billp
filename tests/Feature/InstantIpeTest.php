@@ -47,6 +47,14 @@ class InstantIpeTest extends TestCase
         Http::assertSentCount(2);
         $this->get(route('instant-ipe.batch', $submission->batch_id))->assertOk()->assertSee([self::FIRST, self::SECOND, 'Pending 2']);
         $this->get(route('instant-ipe.history'))->assertOk()->assertSee([self::FIRST, self::SECOND, 'Check batch status']);
+        $first = InstantIpeRequest::where('tracking_id', self::FIRST)->sole();
+        $details = route('portal.result', ['id' => $first->id, 'source' => 'instant-ipe']);
+        $this->get(route('portal.requests', ['service' => 'instant-ipe']))->assertOk()
+            ->assertSee([$first->reference, '2 requests', '₦7.00', '₦20.00', '₦13.00', '₦6.00']);
+        $this->get(route('portal.requests', ['q' => self::FIRST, 'status' => 'pending']))->assertOk()
+            ->assertSee($first->reference)->assertSee('1 request')->assertDontSee('2 requests');
+        $this->get($details)->assertOk()->assertSee(self::FIRST);
+
         $batchCheck = route('instant-ipe.batch.check', $submission->batch_id);
         $this->post($batchCheck)->assertRedirect()->assertSessionHas('notice', 'Batch status checks queued for 2 tracking IDs.');
         Queue::assertPushed(ProcessInstantIpe::class, 2);
@@ -64,6 +72,8 @@ class InstantIpeTest extends TestCase
         ])->assertSessionHasErrors('tracking_ids');
         $this->actingAs(User::factory()->create())->get(route('instant-ipe.batch', $submission->batch_id))->assertNotFound();
         $this->get(route('instant-ipe.history'))->assertDontSee(self::FIRST);
+        $this->get(route('portal.requests'))->assertOk()->assertDontSee($first->reference);
+        $this->get($details)->assertNotFound();
         $this->post($batchCheck)->assertNotFound();
     }
 

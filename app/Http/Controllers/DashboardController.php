@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Http\Clients\VerificationBilling;
 use App\Http\Clients\VerificationProvider;
 use App\Http\Requests\RequestHistoryFilter;
+use App\Models\InstantIpeRequest;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -59,7 +60,7 @@ class DashboardController extends Controller
 
         return view('portal.requests', [
             'requests' => $requests,
-            'services' => DB::table('verification_requests')->where('user_id', $request->user()->id)->distinct()->orderBy('service')->pluck('service'),
+            'services' => $this->requestHistory($request->user()->id)->distinct()->orderBy('service')->pluck('service'),
             'filters' => $filters,
         ]);
     }
@@ -81,9 +82,35 @@ class DashboardController extends Controller
         }, 'verification-requests.csv', ['Content-Type' => 'text/csv; charset=UTF-8', 'Cache-Control' => 'no-store']);
     }
 
+    private function requestHistory(int $userId): Builder
+    {
+        $verification = DB::table('verification_requests')->where('user_id', $userId)
+            ->select('id', 'user_id', 'reference', 'service', 'version', 'status', 'created_at')
+            ->selectRaw("'verification' as source, NULL as tracking_id");
+
+        $instantIpe = DB::table('instant_ipe_requests')->where('user_id', $userId)
+            ->select('id', 'user_id', 'reference')
+            ->selectRaw("'instant-ipe' as service, 'v1' as version")
+            ->addSelect('status', 'created_at')
+            ->selectRaw("'instant-ipe' as source")->addSelect('tracking_id');
+
+        $prefix = VerificationBilling::chargeDescription('personalization', 'v1', '');
+        $legacy = DB::table('billing_entries as entry')->where('entry.user_id', $userId)
+            ->whereNull('entry.actor_id')->where('entry.amount_minor', '<', 0)->where('entry.description', 'like', $prefix.'%')
+            ->whereNotExists(fn (Builder $query) => $query->selectRaw('1')->from('verification_requests as request')
+                ->whereColumn('request.user_id', 'entry.user_id')
+                ->whereRaw('request.reference = SUBSTR(entry.description, ?)', [mb_strlen($prefix) + 1]))
+            ->select('entry.id', 'entry.user_id')
+            ->selectRaw('SUBSTR(entry.description, ?) as reference', [mb_strlen($prefix) + 1])
+            ->selectRaw("'personalization' as service, 'v1' as version, 'submitted' as status")
+            ->addSelect('entry.created_at')->selectRaw("'legacy-personalization' as source, NULL as tracking_id");
+
+        return DB::query()->fromSub($verification->unionAll($instantIpe)->unionAll($legacy), 'request_history');
+    }
+
     private function filteredRequests(Request $request, array $filters): Builder
     {
-        $query = DB::table('verification_requests')->where('user_id', $request->user()->id);
+        $query = $this->requestHistory($request->user()->id);
 
         foreach (['service', 'version', 'status'] as $field) {
             if (filled($filters[$field] ?? null)) {
@@ -93,7 +120,7 @@ class DashboardController extends Controller
 
         if (filled($filters['q'] ?? null)) {
             $term = '%'.$filters['q'].'%';
-            $query->where(fn (Builder $search) => $search->whereLike('reference', $term)->orWhereLike('service', $term));
+            $query->where(fn (Builder $search) => $search->whereLike('reference', $term)->orWhereLike('service', $term)->orWhereLike('tracking_id', $term));
         }
 
         if (filled($filters['from'] ?? null)) {
@@ -104,13 +131,30 @@ class DashboardController extends Controller
             $query->whereDate('created_at', '<=', $filters['to']);
         }
 
-        return $query->latest()->orderByDesc('id');
+        return $query->latest()->orderByDesc('id')->orderBy('source');
     }
 
     public function result(Request $request, int $id): View
     {
-        $record = DB::table('verification_requests')->where('user_id', $request->user()->id)->find($id);
+        $userId = $request->user()->id;
+        $source = $request->query('source', 'verification');
+        $record = match ($source) {
+            'verification' => DB::table('verification_requests')->where('user_id', $userId)->find($id),
+            'instant-ipe', 'legacy-personalization' => $this->requestHistory($userId)->where('source', $source)->find($id),
+            default => null,
+        };
         abort_if($record === null, 404);
+
+        if ($source === 'instant-ipe') {
+            $instantIpe = InstantIpeRequest::where('user_id', $userId)->findOrFail($id);
+            $record->status = $instantIpe->status;
+            $record->result = json_encode([
+                'tracking_id' => $instantIpe->tracking_id,
+                'reply' => $instantIpe->reply,
+                'nin' => $instantIpe->nin,
+                'refunded_at' => $instantIpe->refunded_at?->toDateTimeString(),
+            ], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE);
+        }
 
         return view('portal.result', ['record' => $record]);
     }
