@@ -129,6 +129,30 @@ class UserManagementTest extends TestCase
         $this->assertDatabaseCount('billing_entries', 2);
     }
 
+    public function test_super_admin_can_bulk_suspend_and_delete_users_without_erasing_the_ledger(): void
+    {
+        $super = $this->superAdmin();
+        [$first, $second] = User::factory()->count(2)->create();
+        DB::table('billing_entries')->insert(['user_id' => $first->id, 'description' => 'Credit', 'amount_minor' => 500]);
+        $ids = [$first->id, $second->id];
+
+        $this->actingAs($first)->post(route('admin.users.bulk-status'), ['action' => 'delete', 'user_ids' => $ids])->assertForbidden();
+        $this->actingAs($super)->get(route('admin.users.index'))->assertOk()->assertSee('Apply to selected users');
+        $this->post(route('admin.users.bulk-status'), ['action' => 'suspend', 'user_ids' => $ids])->assertRedirect();
+        $this->assertSame('suspended', $first->fresh()->account_status);
+        $this->assertSame('suspended', $second->fresh()->account_status);
+        $this->post(route('admin.users.bulk-status'), ['action' => 'delete', 'user_ids' => [$first->id, $super->id]])
+            ->assertSessionHasErrors('role');
+        $this->assertNotSoftDeleted($first);
+
+        $this->post(route('admin.users.bulk-status'), ['action' => 'delete', 'user_ids' => $ids])->assertRedirect();
+        $this->assertSoftDeleted($first);
+        $this->assertSoftDeleted($second);
+        $this->assertDatabaseHas('billing_entries', ['user_id' => $first->id, 'amount_minor' => 500]);
+        $this->get(route('admin.users.index'))->assertDontSee($first->email);
+        $this->get(route('admin.users.edit', $first))->assertNotFound();
+    }
+
     private function superAdmin(): User
     {
         return User::factory()->create(['is_admin' => true, 'role' => 'super_admin']);

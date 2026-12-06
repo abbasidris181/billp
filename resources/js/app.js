@@ -170,3 +170,31 @@ if (copyReport) {
         }
     });
 }
+
+document.querySelectorAll('[data-bulk-users]').forEach((form) => {
+    const selectAll = form.querySelector('[data-select-all-users]');
+    if (!selectAll) return;
+
+    const users = Array.from(form.querySelectorAll('[name="user_ids[]"]'));
+    const syncSelection = () => {
+        const selected = users.filter((checkbox) => checkbox.checked).length;
+        selectAll.checked = selected === users.length;
+        selectAll.indeterminate = selected > 0 && selected < users.length;
+    };
+
+    selectAll.addEventListener('change', () => {
+        users.forEach((checkbox) => { checkbox.checked = selectAll.checked; });
+        syncSelection();
+    });
+    users.forEach((checkbox) => checkbox.addEventListener('change', syncSelection));
+    syncSelection();
+});
+
+document.querySelectorAll('form[data-confirm-delete]').forEach((form) => {
+    form.addEventListener('submit', (event) => {
+        const action = event.submitter?.value || form.querySelector('select[name="action"]')?.value;
+        if (action === 'delete' && !window.confirm('Delete the selected account or accounts? Billing history will be retained.')) {
+            event.preventDefault();
+        }
+    });
+});

@@ -85,6 +85,7 @@ Route::middleware(['auth', EnsureAccountIsActive::class, RequireSignupEmailVerif
 
     Route::middleware('can:manage-users')->prefix('admin/users')->name('admin.users.')->group(function () {
         Route::get('/', [UserManagementController::class, 'index'])->name('index');
+        Route::post('/bulk-status', [UserManagementController::class, 'bulkStatus'])->name('bulk-status');
         Route::get('/create', [UserManagementController::class, 'create'])->name('create');
         Route::post('/', [UserManagementController::class, 'store'])->name('store');
         Route::get('/{user}', [UserManagementController::class, 'edit'])->name('edit');

@@ -18,7 +18,7 @@ class DashboardAdminController extends Controller
     {
         return view('portal.admin', [
             'counts' => [
-                'Users' => DB::table('users')->count(),
+                'Users' => DB::table('users')->whereNull('deleted_at')->count(),
                 'Verification requests' => DB::table('verification_requests')->count(),
                 'Pending applications' => DB::table('live_access_applications')->where('status', 'pending')->count(),
                 'Available services' => DB::table('service_prices')->where('available', true)->where('service', '<>', 'instant-ipe-bulk')->distinct()->count('service'),

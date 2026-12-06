@@ -189,26 +189,58 @@ class UserManagementController extends Controller
         return back()->with('notice', 'Verification email sent.');
     }
 
+    private const array USER_ACTIONS = ['suspend', 'reactivate', 'archive', 'restore', 'delete'];
+
     public function status(Request $request, User $user): RedirectResponse
     {
-        $action = $request->validate(['action' => ['required', Rule::in(['suspend', 'reactivate', 'archive', 'restore'])]])['action'];
+        $action = $request->validate(['action' => ['required', Rule::in(self::USER_ACTIONS)]])['action'];
+        $this->applyStatus($request, $user, $action);
 
+        return $action === 'delete'
+            ? to_route('admin.users.index')->with('notice', 'User deleted.')
+            : back()->with('notice', 'Account status updated.');
+    }
+
+    public function bulkStatus(Request $request): RedirectResponse
+    {
+        $data = $request->validate([
+            'action' => ['required', Rule::in(self::USER_ACTIONS)],
+            'user_ids' => ['required', 'array', 'max:100'],
+            'user_ids.*' => ['required', 'integer', 'distinct'],
+        ]);
+
+        DB::transaction(function () use ($request, $data): void {
+            $users = User::whereKey($data['user_ids'])->orderBy('id')->get();
+
+            if ($users->count() !== count($data['user_ids'])) {
+                throw ValidationException::withMessages(['user_ids' => 'One or more accounts are no longer available.']);
+            }
+
+            foreach ($users as $user) {
+                $this->applyStatus($request, $user, $data['action']);
+            }
+        }, 3);
+
+        return back()->with('notice', count($data['user_ids']).' selected accounts updated.');
+    }
+
+    private function applyStatus(Request $request, User $user, string $action): void
+    {
         $this->changeAccount($request, $user, function (User $locked) use ($action): void {
             [$expected, $next] = match ($action) {
                 'suspend' => [['active'], 'suspended'],
                 'reactivate' => [['suspended'], 'active'],
                 'archive' => [['active', 'suspended'], 'archived'],
                 'restore' => [['archived'], 'active'],
+                'delete' => [['active', 'suspended', 'archived'], 'archived'],
             };
 
             if (! in_array($locked->account_status, $expected, true)) {
-                throw ValidationException::withMessages(['account_status' => 'This action is unavailable for the current account status.']);
+                throw ValidationException::withMessages(['account_status' => 'This action is unavailable for '.$locked->email.' in its current status.']);
             }
 
             $locked->account_status = $next;
-        });
-
-        return back()->with('notice', 'Account status updated.');
+        }, delete: $action === 'delete');
     }
 
     public function adjustBalanceByEmail(Request $request): RedirectResponse
@@ -316,9 +348,9 @@ class UserManagementController extends Controller
         }
     }
 
-    private function changeAccount(Request $request, User $user, Closure $change): void
+    private function changeAccount(Request $request, User $user, Closure $change, bool $delete = false): void
     {
-        DB::transaction(function () use ($request, $user, $change): void {
+        DB::transaction(function () use ($request, $user, $change, $delete): void {
             $superAdmins = User::where('role', 'super_admin')->where('account_status', 'active')->orderBy('id')->lockForUpdate()->pluck('id');
             $locked = User::whereKey($user->id)->lockForUpdate()->firstOrFail();
             $change($locked);
@@ -328,11 +360,15 @@ class UserManagementController extends Controller
                 throw ValidationException::withMessages(['role' => 'You cannot remove your own active super-admin access or disable the last active super admin.']);
             }
 
-            if (($locked->isDirty('account_status') && ! $locked->isActive()) || $locked->isDirty('email')) {
+            if ($delete || ($locked->isDirty('account_status') && ! $locked->isActive()) || $locked->isDirty('email')) {
                 $this->revokeSessions($locked);
             }
 
             $locked->save();
+
+            if ($delete) {
+                $locked->delete();
+            }
         }, 3);
     }
 

@@ -77,7 +77,7 @@
                         <button class="portal-btn">Resend verification</button>
                     </form>
                 @endif
-                <form method="POST" action="{{ route('admin.users.status', $user) }}" class="portal-actions">
+                <form method="POST" action="{{ route('admin.users.status', $user) }}" class="portal-actions" data-confirm-delete>
                     @csrf
                     @if ($user->account_status === 'archived')
                         <button class="portal-btn" name="action" value="restore">Restore user</button>
@@ -89,6 +89,7 @@
                         @endif
                         <button class="portal-btn" name="action" value="archive">Archive user</button>
                     @endif
+                    <button class="portal-btn" name="action" value="delete">Delete user</button>
                 </form>
             </div>
         </section>
