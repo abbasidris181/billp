@@ -23,6 +23,7 @@
             <div class="portal-metrics">
                 @foreach ($counts as $label => $value)<article class="portal-metric"><span class="portal-metric-icon"><x-portal.icon name="dashboard" /></span><p>{{ $label }}</p><strong>{{ number_format($value) }}</strong></article>@endforeach
             </div>
+            <x-portal.today-requests :totals="$todayRequests" />
             @can('manage-users')
                 <section class="portal-panel">
                     <header class="portal-panel-head"><h2>Credit or debit a user</h2></header>

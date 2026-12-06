@@ -37,7 +37,7 @@ class IpeClearingController extends Controller
         }
 
         try {
-            $response = $this->send('/api/clearance', $trackingId);
+            $response = $this->send('/api/clearance', $trackingId, $reservation['reference']);
 
             if ($response instanceof JsonResponse) {
                 return $response;
@@ -53,8 +53,20 @@ class IpeClearingController extends Controller
                 $reservation,
                 $reservation['price'],
                 VerificationBilling::chargeDescription('ipeclearing', 'v1', $reservation['reference']),
-                fn (): bool => DB::table('clearance_submissions')
-                    ->insertOrIgnore(['tracking_digest' => $digest, 'user_id' => $userId]) > 0,
+                function () use ($digest, $userId, $reservation): bool {
+                    $saved = DB::table('clearance_submissions')
+                        ->insertOrIgnore(['tracking_digest' => $digest, 'user_id' => $userId]) > 0;
+
+                    return $saved && DB::table('verification_requests')->insert([
+                        'user_id' => $userId,
+                        'reference' => $reservation['reference'],
+                        'service' => 'ipeclearing',
+                        'version' => 'v1',
+                        'status' => 'submitted',
+                        'created_at' => now(),
+                        'updated_at' => now(),
+                    ]);
+                },
             );
 
             if (! $settled) {
@@ -104,10 +116,10 @@ class IpeClearingController extends Controller
         ], $response->status());
     }
 
-    private function send(string $path, string $trackingId): Response|JsonResponse
+    private function send(string $path, string $trackingId, ?string $reference = null): Response|JsonResponse
     {
         try {
-            return $this->provider->post($path, ['tracking_id' => $trackingId])
+            return $this->provider->post('ipe-clearing', $path, ['tracking_id' => $trackingId], $reference)
                 ?? response()->json(['error' => 'Clearance is currently unavailable.'], 503);
         } catch (ConnectionException) {
             return response()->json(['error' => 'The clearance provider could not be reached.'], 503);

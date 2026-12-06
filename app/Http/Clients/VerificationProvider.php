@@ -65,8 +65,12 @@ class VerificationProvider
                 ->withoutRedirecting()->connectTimeout(5)->timeout(30)
                 ->post($url, $data);
         } catch (ConnectionException) {
+            ProviderResponseLog::record($request->service(), 'verify', null, $request->apiVersion(), $reference);
+
             return $this->connectionFailure($request, $reservation);
         }
+
+        ProviderResponseLog::record($request->service(), 'verify', $response, $request->apiVersion(), $reference);
 
         $payload = $response->json();
         $message = data_get($payload, 'message');

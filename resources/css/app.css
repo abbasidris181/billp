@@ -42,8 +42,8 @@
     gap: 8px;
     margin-bottom: 20px;
     color: var(--site-text);
-    font-size: 21px;
-    font-weight: 700;
+    font-size: 18px;
+    font-weight: 500;
 }
 
 .auth-brand-mark {
@@ -54,7 +54,7 @@
     border-radius: 9px;
     background: var(--site-primary);
     color: var(--site-primary-text);
-    font-size: 20px;
+    font-size: 16px;
 }
 
 .auth-header h1 {

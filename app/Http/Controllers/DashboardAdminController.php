@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Http\Clients\VerificationBilling;
+use App\Http\RequestHistory;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Pagination\LengthAwarePaginator;
@@ -17,6 +18,7 @@ class DashboardAdminController extends Controller
     public function index(): View
     {
         return view('portal.admin', [
+            'todayRequests' => RequestHistory::todayByService(),
             'counts' => [
                 'Users' => DB::table('users')->whereNull('deleted_at')->count(),
                 'Verification requests' => DB::table('verification_requests')->count(),

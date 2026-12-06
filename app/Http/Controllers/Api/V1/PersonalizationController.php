@@ -40,7 +40,7 @@ class PersonalizationController extends Controller
         }
 
         try {
-            $response = $this->send('/api/personalization', $data);
+            $response = $this->send('/api/personalization', $data, $reservation['reference']);
             if ($response instanceof JsonResponse) {
                 return $response;
             }
@@ -164,10 +164,10 @@ class PersonalizationController extends Controller
     }
 
     /** @param array<string, int|string> $data */
-    private function send(string $path, array $data): Response|JsonResponse
+    private function send(string $path, array $data, ?string $reference = null): Response|JsonResponse
     {
         try {
-            return $this->provider->post($path, $data)
+            return $this->provider->post('personalization', $path, $data, $reference)
                 ?? $this->failure('Personalization is currently unavailable.', 503);
         } catch (ConnectionException) {
             return $this->failure('The personalization provider could not be reached.', 503);

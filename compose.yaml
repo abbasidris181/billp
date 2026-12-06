@@ -4,6 +4,7 @@ services:
     build: .
     volumes:
       - private-files:/app/storage/app/private
+      - app-logs:/app/storage/logs
     env_file: &app-env-file
       - path: .env
         required: false
@@ -28,6 +29,8 @@ services:
 
   worker:
     image: billp-server
+    volumes:
+      - app-logs:/app/storage/logs
     env_file: *app-env-file
     environment: *app-environment
     command: ["php", "artisan", "queue:work", "database", "--queue=instant-ipe", "--sleep=1", "--tries=1", "--timeout=45"]
@@ -76,3 +79,4 @@ services:
 volumes:
   mysql-data:
   private-files:
+  app-logs:

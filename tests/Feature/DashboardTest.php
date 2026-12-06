@@ -9,11 +9,51 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Tests\TestCase;
 
 class DashboardTest extends TestCase
 {
     use RefreshDatabase;
+
+    public function test_daily_service_totals_use_the_lagos_day_and_dashboard_account_scope(): void
+    {
+        $this->travelTo(now('UTC')->setDate(2026, 12, 6)->setTime(10, 0));
+        $owner = User::factory()->create();
+        $admin = User::factory()->create(['role' => 'admin', 'is_admin' => true]);
+
+        foreach ([
+            [$owner, 'nin', 'v1', '2026-12-05 23:00:00'],
+            [$owner, 'nin', 'v1', '2026-12-05 22:59:59'],
+            [$owner, 'nin', 'v1', '2026-12-06 23:00:00'],
+            [$owner, 'nin', 'v2', '2026-12-06 10:00:00'],
+            [$admin, 'nin', 'v1', '2026-12-06 10:00:00'],
+            [$admin, 'bvn-by-phone', 'v1', '2026-12-06 10:00:00'],
+        ] as [$user, $service, $version, $createdAt]) {
+            DB::table('verification_requests')->insert([
+                'user_id' => $user->id, 'reference' => (string) Str::uuid(),
+                'service' => $service, 'version' => $version, 'status' => 'failed', 'created_at' => $createdAt,
+            ]);
+        }
+
+        $submission = (string) Str::uuid();
+        DB::table('instant_ipe_submissions')->insert([
+            'id' => $submission, 'user_id' => $owner->id, 'request_count' => 2, 'total_minor' => 0,
+        ]);
+        foreach (['ABCDEFGHIJKLMNO', '0SLT9LJS17C5G5D'] as $trackingId) {
+            DB::table('instant_ipe_requests')->insert([
+                'submission_id' => $submission, 'user_id' => $owner->id, 'tracking_id' => $trackingId,
+                'reference' => (string) Str::uuid(), 'price_minor' => 0, 'created_at' => now(),
+            ]);
+        }
+
+        $this->actingAs($owner)->get(route('account'))->assertOk()->assertSee("Today's requests", false)
+            ->assertViewHas('todayRequests', fn (array $counts): bool => $counts['Instant-ipe'] === 2
+                && $counts['NIN V1'] === 1 && $counts['NIN V2'] === 1 && $counts['BVN by Phone V1'] === 0);
+        $this->actingAs($admin)->get(route('admin.index'))->assertOk()->assertSee("Today's requests", false)
+            ->assertViewHas('todayRequests', fn (array $counts): bool => $counts['Instant-ipe'] === 2
+                && $counts['NIN V1'] === 2 && $counts['NIN V2'] === 1 && $counts['BVN by Phone V1'] === 1);
+    }
 
     public function test_request_search_export_results_and_billing_are_account_scoped(): void
     {

@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Http\Clients\VerificationBilling;
 use App\Http\Clients\VerificationProvider;
+use App\Http\RequestHistory;
 use App\Http\Requests\RequestHistoryFilter;
 use App\Models\InstantIpeRequest;
 use Illuminate\Database\Query\Builder;
@@ -44,6 +45,7 @@ class DashboardController extends Controller
             'balance' => VerificationBilling::availableBalance($request->user()->id),
             'counts' => (clone $requests)->selectRaw('status, count(*) as total')->groupBy('status')->pluck('total', 'status'),
             'requests' => $recent,
+            'todayRequests' => RequestHistory::todayByService($request->user()->id),
             'credits' => $this->ledger($request->user()->id)->where('amount_minor', '>', 0)->latest()->orderByDesc('id')->limit(5)->get(),
         ]);
     }
@@ -60,7 +62,7 @@ class DashboardController extends Controller
 
         return view('portal.requests', [
             'requests' => $requests,
-            'services' => $this->requestHistory($request->user()->id)->distinct()->orderBy('service')->pluck('service'),
+            'services' => RequestHistory::query($request->user()->id)->distinct()->orderBy('service')->pluck('service'),
             'filters' => $filters,
         ]);
     }
@@ -82,35 +84,9 @@ class DashboardController extends Controller
         }, 'verification-requests.csv', ['Content-Type' => 'text/csv; charset=UTF-8', 'Cache-Control' => 'no-store']);
     }
 
-    private function requestHistory(int $userId): Builder
-    {
-        $verification = DB::table('verification_requests')->where('user_id', $userId)
-            ->select('id', 'user_id', 'reference', 'service', 'version', 'status', 'created_at')
-            ->selectRaw("'verification' as source, NULL as tracking_id");
-
-        $instantIpe = DB::table('instant_ipe_requests')->where('user_id', $userId)
-            ->select('id', 'user_id', 'reference')
-            ->selectRaw("'instant-ipe' as service, 'v1' as version")
-            ->addSelect('status', 'created_at')
-            ->selectRaw("'instant-ipe' as source")->addSelect('tracking_id');
-
-        $prefix = VerificationBilling::chargeDescription('personalization', 'v1', '');
-        $legacy = DB::table('billing_entries as entry')->where('entry.user_id', $userId)
-            ->whereNull('entry.actor_id')->where('entry.amount_minor', '<', 0)->where('entry.description', 'like', $prefix.'%')
-            ->whereNotExists(fn (Builder $query) => $query->selectRaw('1')->from('verification_requests as request')
-                ->whereColumn('request.user_id', 'entry.user_id')
-                ->whereRaw('request.reference = SUBSTR(entry.description, ?)', [mb_strlen($prefix) + 1]))
-            ->select('entry.id', 'entry.user_id')
-            ->selectRaw('SUBSTR(entry.description, ?) as reference', [mb_strlen($prefix) + 1])
-            ->selectRaw("'personalization' as service, 'v1' as version, 'submitted' as status")
-            ->addSelect('entry.created_at')->selectRaw("'legacy-personalization' as source, NULL as tracking_id");
-
-        return DB::query()->fromSub($verification->unionAll($instantIpe)->unionAll($legacy), 'request_history');
-    }
-
     private function filteredRequests(Request $request, array $filters): Builder
     {
-        $query = $this->requestHistory($request->user()->id);
+        $query = RequestHistory::query($request->user()->id);
 
         foreach (['service', 'version', 'status'] as $field) {
             if (filled($filters[$field] ?? null)) {
@@ -140,7 +116,7 @@ class DashboardController extends Controller
         $source = $request->query('source', 'verification');
         $record = match ($source) {
             'verification' => DB::table('verification_requests')->where('user_id', $userId)->find($id),
-            'instant-ipe', 'legacy-personalization' => $this->requestHistory($userId)->where('source', $source)->find($id),
+            'instant-ipe', 'legacy-personalization', 'legacy-clearance' => RequestHistory::query($userId)->where('source', $source)->find($id),
             default => null,
         };
         abort_if($record === null, 404);

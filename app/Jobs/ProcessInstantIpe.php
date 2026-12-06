@@ -49,7 +49,7 @@ class ProcessInstantIpe implements ShouldBeUnique, ShouldQueue
         $path = $this->check ? '/api/clearance/status' : '/api/clearance';
 
         try {
-            $response = $provider->post($path, ['tracking_id' => $record->tracking_id]);
+            $response = $provider->post('instant-ipe', $path, ['tracking_id' => $record->tracking_id], $record->reference);
         } catch (ConnectionException) {
             $this->settle($record, 'needs_confirmation', 'Connection failed or timed out.');
 

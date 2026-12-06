@@ -12,6 +12,7 @@
         <article class="portal-metric"><span class="portal-metric-icon portal-metric-pending"><x-portal.icon name="clock" /></span><p>Pending</p><strong>{{ number_format($counts->get('pending', 0)) }}</strong></article>
         <article class="portal-metric"><span class="portal-metric-icon portal-metric-failure"><x-portal.icon name="fail" /></span><p>Failed</p><strong>{{ number_format($counts->get('failed', 0)) }}</strong></article>
     </div>
+    <x-portal.today-requests :totals="$todayRequests" />
     <section class="portal-panel">
         <header class="portal-panel-head"><h2>Recent verification requests</h2><a class="portal-link" href="{{ route('portal.requests') }}">View all <x-portal.icon name="arrow" /></a></header>
         <x-portal.request-table :records="$requests" :show-charge="true" empty="No verification requests yet." />

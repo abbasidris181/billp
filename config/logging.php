@@ -51,6 +51,14 @@ return [
     */
 
     'channels' => [
+        ...collect(['nin', 'phone', 'bvn', 'bvn-by-phone', 'ipe-clearing', 'personalization', 'instant-ipe'])
+            ->mapWithKeys(fn (string $service): array => ['provider-'.$service => [
+                'driver' => 'single',
+                'path' => storage_path('logs/'.$service.'.log'),
+                'level' => 'info',
+                'permission' => 0600,
+                'locking' => true,
+            ]])->all(),
 
         'stack' => [
             'driver' => 'stack',
