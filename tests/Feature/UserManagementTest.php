@@ -42,6 +42,23 @@ class UserManagementTest extends TestCase
         $this->actingAs($user->fresh())->get(route('portal.pricing'))->assertOk()->assertSee('₦123.45')->assertDontSee('₦300.00');
     }
 
+    public function test_only_super_admins_can_view_a_users_api_key_in_account_details(): void
+    {
+        $customer = User::factory()->create(['api_key' => 'example-customer-api-key']);
+        $customerWithoutKey = User::factory()->create();
+        $admin = User::factory()->create(['is_admin' => true, 'role' => 'admin']);
+
+        $this->actingAs($admin)->get(route('admin.users.edit', $customer))
+            ->assertForbidden()->assertDontSee('example-customer-api-key');
+
+        $this->actingAs($this->superAdmin())->get(route('admin.users.edit', $customer))
+            ->assertOk()->assertHeaderContains('Cache-Control', 'no-store')
+            ->assertSeeInOrder(['Account details', 'API key', 'example-customer-api-key']);
+        $this->get(route('admin.users.edit', $customerWithoutKey))->assertOk()
+            ->assertSee('No API key generated')->assertDontSee('example-customer-api-key');
+        $this->get(route('admin.users.create'))->assertOk()->assertDontSee('API key');
+    }
+
     public function test_status_and_password_changes_revoke_sessions_and_archive_preserves_history(): void
     {
         $super = $this->superAdmin();

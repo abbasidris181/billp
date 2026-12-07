@@ -37,6 +37,11 @@
                     <label>Confirm password<input type="password" name="password_confirmation" autocomplete="new-password" minlength="8" required></label>
                 @endunless
             </div>
+            @if ($user->exists)
+                <label>API key
+                    <input class="portal-key" value="{{ $apiKey ?? 'No API key generated' }}" readonly spellcheck="false" autocomplete="off">
+                </label>
+            @endif
             <div><button class="portal-btn portal-btn-primary">{{ $user->exists ? 'Save changes' : 'Create user' }}</button></div>
         </form>
     </section>

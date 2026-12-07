@@ -11,7 +11,7 @@ use Tests\TestCase;
 
 class ProviderResponseLogTest extends TestCase
 {
-    public function test_shared_provider_calls_are_logged_by_service_with_sensitive_values_excluded(): void
+    public function test_shared_provider_calls_are_logged_by_service_with_unmodified_response_bodies(): void
     {
         $directory = sys_get_temp_dir().'/provider-logs-'.Str::uuid();
         $providerUrl = 'https://tracking.example.test';
@@ -25,22 +25,29 @@ class ProviderResponseLogTest extends TestCase
         ]);
 
         $duplicate = 'Duplicate Entry detected. Attempt saved as Failed.';
+        $instantIpeBody = "{\n  \"status\":\"Successful\", \"reply\": \"EXAMPLE_REPLY\", \"nin\": \"12345678901\"\n}";
+        $plainText = "Provider unavailable\nTry again later.";
+        $binary = "Invalid encoding: \xFF";
         Http::fake([
             $providerUrl.'/api/clearance' => Http::sequence()
                 ->push(['error' => $duplicate], 400)
-                ->push(['status' => 'Successful', 'reply' => 'PRIVATE_REPLY', 'nin' => 'PRIVATE_NIN']),
+                ->push($instantIpeBody),
             $providerUrl.'/api/personalization' => Http::sequence()
                 ->push(['success' => false, 'message' => 'Personalization not found.', 'tracking_id' => 'ABC123DEF456GHI'], 404)
+                ->push($plainText, 503)
+                ->push($binary, 502)
                 ->pushFailedConnection(),
         ]);
 
         $provider = app(TrackingProvider::class);
-        $body = ['tracking_id' => 'ABC123DEF456GHI'];
+        $body = ['tracking_id' => 'REQUESTONLY0001'];
 
         try {
             $this->assertSame(400, $provider->post('ipe-clearing', '/api/clearance', $body)->status());
             $this->assertSame(200, $provider->post('instant-ipe', '/api/clearance', $body)->status());
             $this->assertSame(404, $provider->post('personalization', '/api/personalization', $body)->status());
+            $this->assertSame(503, $provider->post('personalization', '/api/personalization', $body)->status());
+            $this->assertSame(502, $provider->post('personalization', '/api/personalization', $body)->status());
 
             try {
                 $provider->post('personalization', '/api/personalization', $body);
@@ -55,12 +62,14 @@ class ProviderResponseLogTest extends TestCase
 
             $this->assertStringContainsString($duplicate, $clearance);
             $this->assertStringContainsString('"http_status":400', $clearance);
-            $this->assertStringContainsString('"status":"Successful"', $instantIpe);
-            $this->assertStringContainsString('"reply":"[redacted]"', $instantIpe);
+            $this->assertStringContainsString('"response_body":'.json_encode($instantIpeBody), $instantIpe);
             $this->assertStringNotContainsString($duplicate, $instantIpe);
             $this->assertStringContainsString('Personalization not found.', $personalization);
+            $this->assertStringContainsString('ABC123DEF456GHI', $personalization);
+            $this->assertStringContainsString('"response_body":'.json_encode($plainText), $personalization);
+            $this->assertStringContainsString('"response_body_encoding":"base64","response_body":'.json_encode(base64_encode($binary), JSON_UNESCAPED_SLASHES), $personalization);
 
-            foreach (['PRIVATE_REPLY', 'PRIVATE_NIN', 'ABC123DEF456GHI', 'test-provider-secret'] as $value) {
+            foreach (['REQUESTONLY0001', 'test-provider-secret'] as $value) {
                 $this->assertStringNotContainsString($value, $clearance.$instantIpe.$personalization);
             }
         } finally {

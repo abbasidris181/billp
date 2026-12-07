@@ -7,6 +7,7 @@ use App\Models\User;
 use Closure;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\Rules\Password;
@@ -48,7 +49,7 @@ class UserManagementController extends Controller
         return to_route('admin.users.edit', $user)->with('notice', 'User created.');
     }
 
-    public function edit(User $user): View
+    public function edit(User $user): Response
     {
         $prices = DB::table('service_prices as prices')
             ->leftJoin('user_service_prices as overrides', fn ($join) => $join
@@ -75,12 +76,13 @@ class UserManagementController extends Controller
             ->selectRaw('SUM(amount_minor) OVER (ORDER BY id ROWS UNBOUNDED PRECEDING) AS resulting_balance')
             ->orderByDesc('id')->paginate(20);
 
-        return view('portal.users.edit', [
+        return response()->view('portal.users.edit', [
             'user' => $user,
+            'apiKey' => $user->api_key,
             'prices' => $prices->sortBy([['version', 'asc'], ['label', 'asc']]),
             'history' => $history,
             'balance' => DB::table('billing_entries')->where('user_id', $user->id)->sum('amount_minor'),
-        ]);
+        ])->header('Cache-Control', 'private, no-store');
     }
 
     public function update(Request $request, User $user): RedirectResponse

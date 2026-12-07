@@ -1,5 +1,6 @@
 <?php
 
+use Monolog\Formatter\JsonFormatter;
 use Monolog\Handler\NullHandler;
 use Monolog\Handler\StreamHandler;
 use Monolog\Handler\SyslogUdpHandler;
@@ -56,6 +57,7 @@ return [
                 'driver' => 'single',
                 'path' => storage_path('logs/'.$service.'.log'),
                 'level' => 'info',
+                'formatter' => JsonFormatter::class,
                 'permission' => 0600,
                 'locking' => true,
             ]])->all(),
