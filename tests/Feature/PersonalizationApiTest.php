@@ -55,6 +55,11 @@ class PersonalizationApiTest extends TestCase
         $debit = DB::table('billing_entries')->where('amount_minor', '<', 0)->sole();
         $this->assertSame(-600, (int) $debit->amount_minor);
         $this->assertDatabaseCount('personalization_submissions', 1);
+        $this->assertDatabaseHas('personalization_tracking', ['tracking_digest' => self::TRACKING_ID]);
+        $this->assertDatabaseHas('personalization_submissions', [
+            'provider_id' => self::PROVIDER_ID,
+            'tracking_digest' => self::TRACKING_ID,
+        ]);
 
         $history = DB::table('verification_requests')->sole();
         $this->assertSame('failed', $history->status);
@@ -86,6 +91,26 @@ class PersonalizationApiTest extends TestCase
         $this->get(route('portal.docs.service', ['v1', 'personalization']))->assertOk()->assertSee([
             'POST '.rtrim(config('app.url'), '/').'/api/personalization', 'POST '.rtrim(config('app.url'), '/').'/api/personalization/check', 'In-Progress', 'Failed',
         ]);
+    }
+
+    public function test_legacy_personalization_can_be_checked_by_tracking_id_or_submission_id(): void
+    {
+        $key = $this->issueKey();
+        $legacyHash = hash('sha256', self::TRACKING_ID);
+        DB::table('personalization_tracking')->insert([
+            'tracking_digest' => $legacyHash,
+            'user_id' => User::query()->sole()->id,
+        ]);
+        DB::table('personalization_submissions')->insert([
+            'provider_id' => self::PROVIDER_ID,
+            'tracking_digest' => $legacyHash,
+        ]);
+        Http::fake([self::PROVIDER.'/api/personalization/check' => Http::response($this->acknowledgement())]);
+
+        $this->postJson('/api/personalization/check', ['token' => $key, 'tracking_id' => strtolower(self::TRACKING_ID)])
+            ->assertOk()->assertExactJson($this->acknowledgement());
+        $this->postJson('/api/personalization/check', ['token' => $key, 'id' => self::PROVIDER_ID])
+            ->assertOk()->assertExactJson($this->acknowledgement());
     }
 
     public function test_provider_errors_validation_and_scope_boundaries(): void

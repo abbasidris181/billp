@@ -21,9 +21,9 @@ class PersonalizationController extends Controller
     public function submit(SubmitPersonalizationRequest $request, VerificationBilling $billing): JsonResponse
     {
         $data = $request->validated();
-        $digest = $this->digest($data['tracking_id']);
+        $trackingReference = $this->trackingReference($data['tracking_id']);
         $userId = $request->user()->id;
-        $owner = $this->owner($digest);
+        $owner = $this->owner($trackingReference);
 
         if ($owner !== null && $owner !== $userId) {
             return $this->notFound();
@@ -54,7 +54,7 @@ class PersonalizationController extends Controller
                 return response()->json($payload, $response->status());
             }
 
-            if (! $this->matchesTracking($payload, $digest)) {
+            if (! $this->matchesTracking($payload, $trackingReference)) {
                 return $this->invalidResponse();
             }
 
@@ -63,10 +63,10 @@ class PersonalizationController extends Controller
                 $reservation,
                 $reservation['price'],
                 VerificationBilling::chargeDescription('personalization', 'v1', $reservation['reference']),
-                function () use ($digest, $userId, $payload, $reservation, &$conflict): bool {
-                    $created = DB::table('personalization_tracking')->insertOrIgnore(['tracking_digest' => $digest, 'user_id' => $userId]);
+                function () use ($trackingReference, $userId, $payload, $reservation, &$conflict): bool {
+                    $created = DB::table('personalization_tracking')->insertOrIgnore(['tracking_digest' => $trackingReference, 'user_id' => $userId]);
 
-                    if ($this->owner($digest) !== $userId) {
+                    if ($this->owner($trackingReference) !== $userId) {
                         $conflict = true;
 
                         return false;
@@ -74,12 +74,12 @@ class PersonalizationController extends Controller
 
                     $saved = DB::table('personalization_submissions')->insertOrIgnore([
                         'provider_id' => $payload->id,
-                        'tracking_digest' => $digest,
+                        'tracking_digest' => $trackingReference,
                     ]) > 0;
-                    $conflict = ! $saved && ! $this->hasSubmission($payload->id, $digest);
+                    $conflict = ! $saved && ! $this->hasSubmission($payload->id, $trackingReference);
 
                     if ($conflict && $created) {
-                        DB::table('personalization_tracking')->where('tracking_digest', $digest)->delete();
+                        DB::table('personalization_tracking')->where('tracking_digest', $trackingReference)->delete();
                     }
 
                     if ($saved) {
@@ -103,7 +103,7 @@ class PersonalizationController extends Controller
                 return $this->notFound();
             }
 
-            if (! $settled && ! ($this->owner($digest) === $userId && $this->hasSubmission($payload->id, $digest))) {
+            if (! $settled && ! ($this->owner($trackingReference) === $userId && $this->hasSubmission($payload->id, $trackingReference))) {
                 return $this->failure('Personalization submission could not be confirmed.', 503);
             }
 
@@ -117,11 +117,11 @@ class PersonalizationController extends Controller
     {
         $data = $request->validated();
         $submissionId = $data['id'] ?? null;
-        $digest = isset($data['tracking_id'])
-            ? $this->digest($data['tracking_id'])
+        $trackingReference = isset($data['tracking_id'])
+            ? $this->trackingReference($data['tracking_id'])
             : DB::table('personalization_submissions')->where('provider_id', $submissionId)->value('tracking_digest');
 
-        if ($digest === null || $this->owner($digest) !== $request->user()->id) {
+        if ($trackingReference === null || $this->owner($trackingReference) !== $request->user()->id) {
             return $this->notFound();
         }
 
@@ -135,9 +135,9 @@ class PersonalizationController extends Controller
             return $payload;
         }
 
-        if ($payload->success && (! $this->matchesTracking($payload, $digest)
+        if ($payload->success && (! $this->matchesTracking($payload, $trackingReference)
             || ($submissionId !== null && $payload->id !== $submissionId)
-            || ! $this->hasSubmission($payload->id, $digest))) {
+            || ! $this->hasSubmission($payload->id, $trackingReference))) {
             return $this->invalidResponse();
         }
 
@@ -191,27 +191,37 @@ class PersonalizationController extends Controller
         return $this->invalidResponse();
     }
 
-    private function matchesTracking(stdClass $payload, string $digest): bool
+    private function matchesTracking(stdClass $payload, string $trackingReference): bool
     {
-        return is_int($payload->id ?? null) && $payload->id > 0
-            && is_string($payload->tracking_id ?? null) && $this->digest($payload->tracking_id) === $digest;
+        if (! is_int($payload->id ?? null) || $payload->id <= 0 || ! is_string($payload->tracking_id ?? null)) {
+            return false;
+        }
+
+        $normalized = strtoupper($payload->tracking_id);
+
+        return $normalized === $trackingReference
+            || (strlen($trackingReference) === 64 && hash('sha256', $normalized) === $trackingReference);
     }
 
-    private function digest(string $trackingId): string
+    private function trackingReference(string $trackingId): string
     {
-        return hash('sha256', strtoupper($trackingId));
+        $normalized = strtoupper($trackingId);
+        $legacyHash = hash('sha256', $normalized);
+
+        return DB::table('personalization_tracking')->where('tracking_digest', $legacyHash)->value('tracking_digest')
+            ?? $normalized;
     }
 
-    private function owner(string $digest): ?int
+    private function owner(string $trackingReference): ?int
     {
-        $owner = DB::table('personalization_tracking')->where('tracking_digest', $digest)->value('user_id');
+        $owner = DB::table('personalization_tracking')->where('tracking_digest', $trackingReference)->value('user_id');
 
         return $owner === null ? null : (int) $owner;
     }
 
-    private function hasSubmission(int $providerId, string $digest): bool
+    private function hasSubmission(int $providerId, string $trackingReference): bool
     {
-        return DB::table('personalization_submissions')->where('provider_id', $providerId)->where('tracking_digest', $digest)->exists();
+        return DB::table('personalization_submissions')->where('provider_id', $providerId)->where('tracking_digest', $trackingReference)->exists();
     }
 
     private function notFound(): JsonResponse

@@ -18,9 +18,9 @@ class IpeClearingController extends Controller
     public function submit(ClearanceRequest $request, VerificationBilling $billing): JsonResponse
     {
         $trackingId = $request->validated('tracking_id');
-        $digest = $this->digest($trackingId);
+        $trackingReference = $this->trackingReference($trackingId);
         $userId = $request->user()->id;
-        $owner = $this->owner($digest);
+        $owner = $this->owner($trackingReference);
 
         if ($owner !== null && $owner !== $userId) {
             return $this->duplicate();
@@ -53,9 +53,9 @@ class IpeClearingController extends Controller
                 $reservation,
                 $reservation['price'],
                 VerificationBilling::chargeDescription('ipeclearing', 'v1', $reservation['reference']),
-                function () use ($digest, $userId, $reservation): bool {
+                function () use ($trackingReference, $userId, $reservation): bool {
                     $saved = DB::table('clearance_submissions')
-                        ->insertOrIgnore(['tracking_digest' => $digest, 'user_id' => $userId]) > 0;
+                        ->insertOrIgnore(['tracking_digest' => $trackingReference, 'user_id' => $userId]) > 0;
 
                     return $saved && DB::table('verification_requests')->insert([
                         'user_id' => $userId,
@@ -70,7 +70,7 @@ class IpeClearingController extends Controller
             );
 
             if (! $settled) {
-                $owner = $this->owner($digest);
+                $owner = $this->owner($trackingReference);
 
                 if ($owner === null) {
                     return response()->json(['error' => 'Clearance submission could not be confirmed.'], 503);
@@ -91,7 +91,7 @@ class IpeClearingController extends Controller
     {
         $trackingId = $request->validated('tracking_id');
 
-        if ($this->owner($this->digest($trackingId)) !== $request->user()->id) {
+        if ($this->owner($this->trackingReference($trackingId)) !== $request->user()->id) {
             return response()->json(['error' => 'Clearance record not found.'], 404);
         }
 
@@ -137,14 +137,18 @@ class IpeClearingController extends Controller
         return response()->json(['error' => 'The clearance provider returned an invalid response.'], 502);
     }
 
-    private function digest(string $trackingId): string
+    private function trackingReference(string $trackingId): string
     {
-        return hash('sha256', strtoupper($trackingId));
+        $normalized = strtoupper($trackingId);
+        $legacyHash = hash('sha256', $normalized);
+
+        return DB::table('clearance_submissions')->where('tracking_digest', $legacyHash)->value('tracking_digest')
+            ?? $normalized;
     }
 
-    private function owner(string $digest): ?int
+    private function owner(string $trackingReference): ?int
     {
-        $owner = DB::table('clearance_submissions')->where('tracking_digest', $digest)->value('user_id');
+        $owner = DB::table('clearance_submissions')->where('tracking_digest', $trackingReference)->value('user_id');
 
         return $owner === null ? null : (int) $owner;
     }

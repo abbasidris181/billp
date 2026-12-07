@@ -73,9 +73,28 @@ class ClearanceApiTest extends TestCase
         $debit = DB::table('billing_entries')->where('user_id', $userId)->where('amount_minor', '<', 0)->sole();
         $this->assertSame(-275, (int) $debit->amount_minor);
         $this->assertDatabaseCount('clearance_submissions', 1);
-        $this->assertDatabaseHas('clearance_submissions', ['tracking_digest' => hash('sha256', self::TRACKING_ID)]);
+        $this->assertDatabaseHas('clearance_submissions', ['tracking_digest' => self::TRACKING_ID]);
         $this->get(route('portal.docs.service', ['v1', 'ipeclearing']))->assertOk()
             ->assertSee(['POST '.rtrim(config('app.url'), '/').'/api/clearance', 'POST '.rtrim(config('app.url'), '/').'/api/clearance/status', 'Ready for Abis']);
+    }
+
+    public function test_legacy_clearance_can_be_checked_and_resubmitted_without_a_second_charge(): void
+    {
+        $key = $this->issueKey();
+        DB::table('clearance_submissions')->insert([
+            'tracking_digest' => hash('sha256', self::TRACKING_ID),
+            'user_id' => User::query()->sole()->id,
+        ]);
+        Http::fake([
+            self::PROVIDER.'/api/clearance' => Http::response(['success' => 'Already submitted.']),
+            self::PROVIDER.'/api/clearance/status' => Http::response(['status' => 'New']),
+        ]);
+
+        $payload = ['token' => $key, 'tracking_id' => strtolower(self::TRACKING_ID)];
+        $this->postJson('/api/clearance/status', $payload)->assertOk()->assertJsonPath('status', 'New');
+        $this->postJson('/api/clearance', $payload)->assertOk();
+        $this->assertDatabaseCount('clearance_submissions', 1);
+        $this->assertDatabaseCount('billing_entries', 1);
     }
 
     public function test_provider_submission_errors_are_returned_without_registering_ownership(): void
